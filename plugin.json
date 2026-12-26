@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "beowulf.guards",
+	"version": "0.1.0",
+	"title": "Guards",
+	"description": "Asks a person before an agent runs a dangerous command, or refuses it, by rules only people can change.",
+	"icon": "lock",
+	"requires": ["pi.harness", "pi.sessions", "pi.tools"]
+}
