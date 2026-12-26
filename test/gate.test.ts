@@ -36,6 +36,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { ControlPlugins } from "@earendil-works/pi-roam/v1/control";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -43,6 +44,7 @@ import {
 	ids,
 	owner as machineOwner,
 	type PagePerson,
+	person,
 	TEST_MODEL_PROVIDER,
 	type TestServer,
 	testModelProvider,
@@ -52,6 +54,7 @@ import {
 import type { ConversationView } from "@earendil-works/pi-roam/v1/web";
 import { type HookApi, type ToolHooks, withChordHost } from "@earendil-works/pi-roam/v1/worker";
 import { Gate, RulesKind } from "../contract.ts";
+import { guardsPlugin } from "../plugin.ts";
 import { DEFAULT_RULES } from "../src/rules.ts";
 import { gate } from "../worker.ts";
 
@@ -72,12 +75,13 @@ before(async () => {
 	dir = mkdtempSync(join(tmpdir(), "guards-"));
 	folder = join(dir, "home");
 	mkdirSync(folder);
-	// A copy, so that a test may change it.
-	plugin = join(dir, "guards-roam");
+	t = await testServer({ plugins: [TEST_MODEL_PROVIDER] }, context);
+	// In the owner's plugin folder, as installed: a test's own plugins are required, so they can't be off or broken.
+	plugin = join(t.userRoot, "guards-roam");
 	for (const file of ["src", ...readdirSync(ROOT).filter((name) => /\.(ts|tsx|json)$/.test(name))])
 		cpSync(join(ROOT, file), join(plugin, file), { recursive: true });
 	symlinkSync(join(ROOT, "node_modules"), join(plugin, "node_modules"));
-	t = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context);
+	await t.apply(context);
 	owner = await machineOwner(t, context);
 	const by = { kind: "person", person: owner.person } as const;
 	pi = await t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
@@ -220,6 +224,7 @@ it("asks about a script's calls, a terminal's commands and a tool a rule names",
 		["bash", { command: "touch nested.txt" }],
 		[`${terminal}open`, { command: "touch nested.txt" }],
 		[`${terminal}send`, { window: 1, keys: ["touch", "Space", "nested.txt", "Enter"] }],
+		[`${terminal}send`, { window: 1, keys: ["ls\rtouch nested.txt\r"] }],
 		["pi__docs__tools__list", {}],
 	] as const) {
 		const session = await inScript(tool, args);
@@ -242,26 +247,47 @@ it("shows a person the whole command, hidden marks written out", async () => {
 	assert.match(await result(long), /too long to show/);
 });
 
+/** The gate itself on a bash call of `command`, its server and its memory given. */
+const judged = (command: string, root: (act: (ctx: Call) => Promise<unknown>) => Promise<unknown>, api: object) => {
+	const { beforeTool } = gate.handlers as Pick<ToolHooks, "beforeTool">;
+	return beforeTool(
+		{ type: "toolCall", id: "c", name: "bash", arguments: { command } },
+		api as HookApi,
+		withChordHost({ root } as unknown as Host<PiRoamPrincipal>, context),
+	);
+};
+
 it("holds a yes to the call a person read", async () => {
 	const session = await bash("echo a");
 	await result(session);
-	// The gate itself, on a call that was asked about as "touch first.txt" and got a yes.
+	// Asked about as "touch first.txt", with a yes.
 	const asked = { request: "r", call: JSON.stringify(["bash", { command: "touch first.txt" }]) };
 	const settled = { kind: "value", value: { status: "resolved", result: { allow: true } } };
-	const api = { memo: async () => asked, readSignal: async () => settled } as unknown as HookApi;
-	const host = {
-		root: (act: (ctx: Call) => Promise<unknown>) => asAgents(session, act),
-	} as unknown as Host<PiRoamPrincipal>;
-	const { beforeTool } = gate.handlers as Pick<ToolHooks, "beforeTool">;
-	const judged = (command: string) =>
-		beforeTool(
-			{ type: "toolCall", id: "c", name: "bash", arguments: { command } },
-			api,
-			withChordHost(host, context),
-		);
-	assert.equal(await judged("touch first.txt"), undefined);
-	const { block } = (await judged("touch second.txt")) as { block: string };
+	const api = { memo: async () => asked, readSignal: async () => settled };
+	const root = (act: (ctx: Call) => Promise<unknown>) => asAgents(session, act);
+	assert.equal(await judged("touch first.txt", root, api), undefined);
+	const { block } = (await judged("touch second.txt", root, api)) as { block: string };
 	assert.match(block, /changed after a person was asked/);
+});
+
+it("refuses a call whose question closed while no wake could come", async () => {
+	for (const status of ["closed", "expired", "declined"]) {
+		const answers = [RULES, { request: "r", status }];
+		const api = { memo: async () => undefined, readSignal: async () => undefined };
+		const { block } = (await judged("touch a", async () => answers.shift(), api)) as { block: string };
+		assert.match(block, /didn't run|said no/, status);
+	}
+});
+
+it("takes its question back when a rule now denies the call", async () => {
+	const session = await bash("touch back.txt");
+	await question();
+	await setRules(`${RULES}\ndeny touch back*`);
+	t = await t.restart(context);
+	assert.match(await result(session), /rule: deny touch back\*/);
+	assert.equal(await open(), 0);
+	assert.equal(made("back.txt"), false);
+	await setRules(RULES);
 });
 
 it("holds a yes to the rules of now", async () => {
@@ -282,6 +308,19 @@ it("keeps a question over a restart of Pi", async () => {
 	await answer(request, true);
 	await result(session);
 	assert.ok(made("restart.txt"));
+});
+
+it("takes no answer from a Viewer, but from a Participant", async () => {
+	const viewer = await person(t, { name: "Vi", in: [home], role: "viewer" }, context);
+	const participant = await person(t, { name: "Pa", in: [home], role: "participant" }, context);
+	const session = await bash("touch role.txt");
+	const request = await question();
+	const yes = (who: PagePerson) =>
+		as(who, async (ctx) => (await ctx.get(Request, { request })).answer!({ answer: { allow: true } }, ctx));
+	await assert.rejects(yes(viewer), /the request is not given to this caller/);
+	await yes(participant);
+	await result(session);
+	assert.ok(made("role.txt"));
 });
 
 it("lets no agent change the rules or answer, whatever its role", async () => {
@@ -325,6 +364,53 @@ it("saves no text with a line that is no rule", async () => {
 		as(owner, async (ctx) => (await ctx.get(Gate, {})).rules({}, ctx)),
 		/a session's worker asks this/,
 	);
+});
+
+it("guards nothing while switched off, as the README says: a waiting call runs unanswered", async () => {
+	const turn = (on: boolean) =>
+		as(owner, async (ctx) => {
+			const plugins = await ctx.get(ControlPlugins, {});
+			await plugins.switch({ plugins: [guardsPlugin.name], on, others: "leave" }, ctx);
+		});
+	const session = await bash("touch off.txt");
+	await question();
+	await turn(false);
+	await result(session);
+	assert.ok(made("off.txt"));
+	await turn(true);
+	assert.match(await result(await bash("mkdir denied")), /guards refuse this/);
+});
+
+it("guards nothing with a broken worker part, as the README says: a waiting call runs unanswered", async () => {
+	const worker = join(plugin, "worker.ts");
+	const text = readFileSync(worker, "utf8");
+	const session = await bash("touch waiting.txt");
+	await question();
+	for (const broken of ['throw new Error("broken");', "syntax error ("]) {
+		writeFileSync(worker, broken);
+		await t.apply(context);
+		await result(await bash("mkdir denied"));
+		assert.ok(made("denied"), broken);
+		rmSync(join(folder, "denied"), { recursive: true });
+	}
+	await result(session);
+	assert.ok(made("waiting.txt"));
+	writeFileSync(worker, text);
+	await t.apply(context);
+	assert.match(await result(await bash("mkdir denied")), /guards refuse this/);
+});
+
+it("doesn't run a call it can't ask about", async () => {
+	const server = join(plugin, "server.ts");
+	const text = readFileSync(server, "utf8");
+	const broken = text.replace("serveRequestTypes(self, [CommandRequest]);", "serveRequestTypes(self, []);");
+	assert.notEqual(broken, text);
+	writeFileSync(server, broken);
+	await t.apply(context);
+	assert.match(await result(await bash("touch unasked.txt")), /blocked/);
+	assert.equal(made("unasked.txt"), false);
+	writeFileSync(server, text);
+	await t.apply(context);
 });
 
 it("runs nothing while it can't read the rules", async () => {

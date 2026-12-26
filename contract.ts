@@ -43,6 +43,8 @@ export const CommandRequest = guardsPlugin.request("command", {
 	// The held call learns the answer itself.
 	notice: false,
 	title: messages.message("requestTitle"),
-	describe: ({ command, because }) => `${command}\n\nRule: ${because}`,
+	// Without the gate nothing holds the call: Pi Roam asks only the gates still installed.
+	describe: ({ command, because }) =>
+		`${command}\n\nRule: ${because}\n\nAnswer before you switch Guards off or remove it, or the command runs.`,
 	waiting: "Waiting for a person to allow a command",
 });

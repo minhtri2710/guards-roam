@@ -15,34 +15,43 @@ export type Decision = { readonly verdict: Verdict; readonly because: string };
 
 export const DEFAULT_RULES = `# allow, ask or deny, then a command. * is any text. The strictest rule that matches wins.
 # "otherwise" is for a command that no rule matches: allow, ask or deny.
+# "ask rm * -r*" is also for rm -r x, rm -vrf x and rm x -rf.
 otherwise allow
 
 ask sudo *
-ask rm -r*
-ask rm -R*
-ask rm -fr*
 ask rm * -r*
-ask rm *--recursive*
+ask rm * -R*
+ask rm * --r*
 ask find * -delete*
 ask dd *
 ask mkfs*
 ask diskutil *
 
-# Any text before "push" is there for: git -C folder push
-ask git *push* -f*
-ask git *push* --force*
-ask git *push* --delete*
-ask git *push* +*
-ask git *reset* --hard*
-ask git *clean* -*f*
+# Also for git -C folder push
+ask git push * -f*
+ask git push * --forc*
+ask git push * -d*
+ask git push * --de*
+ask git push * --mirror*
+ask git push * --prune*
+ask git push * +*
+ask git push * :*
+ask git reset * --ha*
+ask git clean * -f*
+ask git clean * --f*
 ask npm publish *
 
-# A shell that reads its commands from a pipe: curl ... | sh
+# A shell that reads its commands from a pipe (curl ... | sh), also with options: bash -s -- a
 ask sh
 ask bash
 ask zsh
+ask dash
+ask ksh
+ask sh <()*
 ask bash <()*
 ask zsh <()*
+ask source <()*
+ask . <()*
 
 # What could switch these guards off
 ask pi-roam *
@@ -69,19 +78,23 @@ export function parseRules(text: string): Rules {
 	return { rules, otherwise, problems };
 }
 
-/** Whether `text` is `pattern`: each part between the stars is looked for once, so no pattern is slow. */
+/**
+ * Whether `text` is `pattern`: each part between the stars is looked for once, so no pattern is slow. A star between two
+ * spaces also is no word: `rm * -r*` is `rm -r x` too.
+ */
 function fits(pattern: string, text: string): boolean {
 	const [first = "", ...parts] = pattern.split("*");
 	const last = parts.pop();
 	if (last === undefined) return text === pattern;
 	if (!text.startsWith(first)) return false;
 	let at = first.length;
+	const from = (part: string) => (part.startsWith(" ") && at > 0 && text[at - 1] === " " ? at - 1 : at);
 	for (const part of parts) {
-		const found = text.indexOf(part, at);
+		const found = text.indexOf(part, from(part));
 		if (found < 0) return false;
 		at = found + part.length;
 	}
-	return text.length - last.length >= at && text.endsWith(last);
+	return text.length - last.length >= from(last) && text.endsWith(last);
 }
 /** `git push *` also is `git push` alone. */
 const matches = (pattern: string, text: string) =>
@@ -105,6 +118,46 @@ const SHELLS = /^(?:ba|z|da|k|a|fi)?sh$/;
 /** Programs that run the command their arguments name. */
 const RUNNERS =
 	/^(?:sudo|doas|su|env|command|builtin|exec|time|timeout|gtimeout|nohup|nice|ionice|stdbuf|setsid|caffeinate|watch|xargs|parallel|find|fd|ssh|script|trap)$/;
+/** Whether a runner runs none of its `args`: `command -v sh`, a search without `-exec`. */
+function runsNothing(program: string, args: readonly string[]): boolean {
+	if (program === "command") return /^-\w*[vV]/.test(args.find((arg) => !/^-p*$/.test(arg)) ?? "");
+	if (program === "find") return !args.some((arg) => /-exec|-ok|\$/.test(arg));
+	return program === "fd" && !args.some((arg) => /^-\w*[xX]|-exec|\$/.test(arg));
+}
+
+/** The options before a subcommand that take the next word. */
+const BEFORE_SUBCOMMAND: Readonly<Record<string, RegExp>> = {
+	git: /^(?:-[Cc]|--(?:git-dir|work-tree|namespace|super-prefix|config-env|attr-source))$/,
+	npm: /^(?:-[wC]|--(?:workspace|prefix|registry|tag|otp|access|userconfig|cache|loglevel))$/,
+};
+
+/** What a shell runs, without its options: its script and that one's arguments, nothing when it reads its commands. */
+function shellOperands(args: readonly string[]): readonly string[] {
+	let at = 0;
+	for (; /^[-+]./.test(args[at] ?? "") && args[at] !== "--"; at++) {
+		if (/^--(?:version|help)$/.test(args[at]!) || /^-\w*c/.test(args[at]!)) return args;
+		if (/^-\w*s/.test(args[at]!)) return [];
+		if (/^(?:[-+]\w*[oO]|--rcfile|--init-file)$/.test(args[at]!)) at++;
+	}
+	if (args[at] === "-" || args[at] === "--") at++;
+	return args[at] === "/dev/stdin" ? [] : args.slice(at);
+}
+
+/** The same call in other words, for `ask` and `deny`: no options before a subcommand, `-rf` as `-r -f`. */
+function otherWords(program: string, args: readonly string[]): string[] {
+	let rest = SHELLS.test(program) ? shellOperands(args) : args;
+	const takesNext = Object.hasOwn(BEFORE_SUBCOMMAND, program) ? BEFORE_SUBCOMMAND[program] : undefined;
+	if (takesNext !== undefined) {
+		let at = 0;
+		while (args[at]?.startsWith("-")) at += takesNext.test(args[at]!) ? 2 : 1;
+		rest = args.slice(at);
+	}
+	const apart = rest.flatMap((arg) =>
+		/^-[A-Za-z]{2,}$/.test(arg) ? [...arg.slice(1)].map((flag) => `-${flag}`) : [arg],
+	);
+	return [rest, apart].map((words) => [program, ...words].join(" "));
+}
+
 /** So many commands of one line are followed; a longer one is asked about. */
 const MAX_COMMANDS = 10_000;
 /** A program's name that is only known when it runs. */
@@ -136,7 +189,12 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 		if (name === "") return;
 		const program = name.slice(name.lastIndexOf("/") + 1).toLowerCase();
 		const texts = [name, program].map((first) => [first, ...args].join(" "));
-		const hits = rules.filter(({ pattern }) => texts.some((text) => matches(pattern, text))).map(because);
+		const strict = [...texts, ...otherWords(program, args)];
+		const hits = rules
+			.filter(({ verdict, pattern }) =>
+				(verdict === "allow" ? texts : strict).some((text) => matches(pattern, text)),
+			)
+			.map(because);
 		found.push(...hits);
 		if (hits.length === 0 && !isPart) found.push({ verdict: otherwise, because: `otherwise ${otherwise}` });
 		if (!isGuess && COMPUTED.test(name) && name !== "[[")
@@ -148,7 +206,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 			const script = flag < 0 ? undefined : args.slice(flag + 1).find((arg) => !arg.startsWith("-"));
 			for (const text of script === undefined ? input : [script]) run(text, isPart);
 		}
-		if (RUNNERS.test(program) && !isGuess)
+		if (RUNNERS.test(program) && !isGuess && !runsNothing(program, args))
 			for (const [index, arg] of args.entries()) {
 				judge({ words: args.slice(index), input }, true, true);
 				if (/\s/.test(arg)) run(arg, true);

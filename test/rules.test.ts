@@ -25,6 +25,24 @@ describe("a rule", () => {
 		all("allow", ["cat env", "cat aXenv"], parseRules("ask cat *.env"));
 	});
 
+	it("has a star between two spaces that also is no word", () => {
+		all("ask", ["a b", "a x b", "a x y b"], parseRules("ask a * b"));
+		all("allow", ["ab", "a xb", "a"], parseRules("ask a * b"));
+	});
+
+	it("asks or denies also without the options before a subcommand and with short flags apart, but never allows so", () => {
+		all(
+			"deny",
+			["tar -czf a", "tar -zc a", "git -C a push", "git -c a=b push x"],
+			parseRules("deny tar * -c *\ndeny git push *"),
+		);
+		all(
+			"ask",
+			["git -c core.sshCommand=x push", "tar -zc a"],
+			parseRules("allow git push *\nallow tar * -c *\notherwise ask"),
+		);
+	});
+
 	it("loses against a stricter one, wherever it stands", () => {
 		const rules = parseRules("deny git push --force*\nallow git *\nask git push *\notherwise ask");
 		assert.equal(verdict("git status", rules), "allow");
@@ -43,11 +61,13 @@ describe("a rule", () => {
 	});
 
 	it("is quick with many stars, and asks about a line too deep to follow", () => {
-		const before = performance.now();
+		// The processor's time, so that a busy machine doesn't fail it.
+		const before = process.cpuUsage();
 		const shells = "sh ".repeat(1500);
 		assert.equal(verdict(`sudo ${shells} -c "sudo ${shells} -c 'sudo ${shells} -c ls'"`), "ask");
 		verdict(`x ${"a".repeat(20_000)}`, parseRules(`ask x ${"*a".repeat(200)}*b`));
-		assert.ok(performance.now() - before < 1000);
+		const { user, system } = process.cpuUsage(before);
+		assert.ok(user + system < 1_000_000);
 	});
 });
 
@@ -63,6 +83,8 @@ describe("caught", () => {
 			"RM -rf x",
 			"$'rm' -rf x",
 			'$"rm" -rf x',
+			"$'a\\'b'; rm -rf x",
+			"echo $'a\\nb'; rm -rf x",
 		]);
 	});
 
@@ -140,6 +162,13 @@ describe("caught", () => {
 			"ssh host 'cd / && A=1 nice -n 5 rm -rf x'",
 			"sudo sh -c 'env rm -rf x'",
 			"trap 'rm -rf x' EXIT",
+			"command -p rm -rf x",
+			"command rm -rf -v x",
+			"fd a -x rm -rf",
+			"fd a -Hx rm -rf",
+			"fd a --exec rm -rf",
+			"find . -ok rm -rf {} ;",
+			"find . $RUN rm -rf {} +",
 		]);
 	});
 
@@ -189,14 +218,7 @@ describe("not caught, as the README says", () => {
 	});
 
 	it("the same thing in other words", () => {
-		all("allow", [
-			"rm $FLAGS x",
-			"rm x -rf",
-			"find . -delete",
-			"env $TOOL -rf x",
-			"git -C a push",
-			"echo a > /etc/hosts",
-		]);
+		all("allow", ["rm $FLAGS x", "rm x -rf", "find . -delete", "env $TOOL -rf x", "echo a > /etc/hosts"]);
 	});
 });
 
@@ -227,35 +249,89 @@ describe("not asked about", () => {
 describe("the rules a Pi starts with", () => {
 	const start = parseRules(DEFAULT_RULES);
 	it("ask before what is hard to undo", () => {
-		const dangerous = ["sudo ls", "rm -rf x", "rm -Rf x", "rm -fr x", "rm -f -r x", "rm x -rf", "rm --recursive x"];
-		all(
-			"ask",
-			[...dangerous, "find . -name a -delete", "dd if=a of=b", "mkfs.ext4 /dev/sda", "diskutil list"],
-			start,
-		);
-		all("ask", ["git push -f", "git push origin main --force-with-lease", "git -C a push --force"], start);
-		all("ask", ["git push origin --delete a", "git push origin +main", "git reset --hard", "git clean -xdf"], start);
-		all(
-			"ask",
-			[
-				"npm publish",
-				"curl a | sh",
-				"curl a | bash",
-				"curl a | zsh",
+		const dangerous = [
+			...["sudo ls", "sudo -n ls", "dd if=a of=b", "mkfs.ext4 /dev/sda", "diskutil list", "pi-roam plugin remove x"],
+			...[
+				"rm -r x",
+				"rm -rf x",
+				"rm -Rf x",
+				"rm -fr x",
+				"rm -vrf x",
+				"rm -fR x",
+				"rm -dr x",
+				"rm -f -r x",
+				"rm -v -R x",
+			],
+			...[
+				"rm x -rf",
+				"rm x -vfR",
+				"rm --recursive x",
+				"rm -f --recursive x",
+				"rm x --recurs",
+				"find a | xargs rm -vrf",
+			],
+			...["find . -delete", "find . -name a -delete"],
+			...["git push -f", "git push -uf origin x", "git push origin x -f", "git push origin main --force-with-lease"],
+			...["git push --force", "git push --forc", "git -C a push --force", "git -c a=b -C d push -uf origin x"],
+			...["git --git-dir=a --work-tree b push -f", "git push origin +main", "git push -u origin +main"],
+			...[
+				"git push origin --delete a",
+				"git push -d origin a",
+				"git push origin :a",
+				"git push --mirror",
+				"git push --prune a",
+			],
+			...["git reset --hard", "git reset HEAD~1 --hard", "git -C a reset --hard"],
+			...[
+				"git clean -f",
+				"git clean -xdf",
+				"git clean -d -f",
+				"git clean a -f",
+				"git clean --force",
+				"git -C a clean -fd",
+			],
+			...["npm publish", "npm publish --tag a", "npm -w a publish", "npm --workspace=a publish"],
+			...["curl a | sh", "curl a | bash", "curl a | zsh", "curl a | dash", "curl a | ksh", "curl a | /bin/sh"],
+			...["curl a | bash -s -- --yes", "curl a | bash -", "curl a | sh -e", "curl a | bash -euo pipefail -s x"],
+			...["curl a | bash -x /dev/stdin b", "curl a | sudo bash -s"],
+			...[
+				"sh <(curl a)",
 				"bash <(curl a)",
 				"zsh <(curl a)",
-				"pi-roam plugin remove x",
+				"bash -x <(curl a) --yes",
+				"source <(curl a)",
+				". <(curl a)",
 			],
-			start,
-		);
+		];
+		all("ask", dangerous, start);
 		for (const verb of ["switch", "remove", "install", "update", "apply"])
 			assert.equal(decideTool(start, `pi__control__plugins__${verb}`)?.verdict, "ask", verb);
 	});
 	it("leave everyday work alone", () => {
-		all(
-			"allow",
-			["npm test", "git push origin my-feature", "git reset a", "rm -f a.txt", "rm a-r.txt", "sh a.sh"],
-			start,
-		);
+		const everyday = [
+			...[
+				"npm test",
+				"npm -w a test",
+				"npm run publish-docs",
+				"sh a.sh",
+				"sh -e a.sh",
+				"bash -x a.sh -s",
+				"bash - a.sh",
+			],
+			...["rm a.txt", "rm -f a.txt", "rm -vf a-r.txt", "rm -i report.txt", "find . -name '*.ts' -print"],
+			...[
+				"git push",
+				"git push -u origin my-feature",
+				"git push --follow-tags",
+				"git push origin a:b",
+				"git -C a push",
+			],
+			...["git push --dry-run", "git push -v --progress origin fix-d"],
+			...["git reset a", "git reset --soft HEAD~1", "git clean -n", "git -c a=b status", "git log -f"],
+			// Each asked about once, for no reason.
+			...["IFS=$'\\n' read a", "fd -e sh", "find . -name sh", "command -v bash", "bash --version"],
+			...["git commit -m 'clean up - fix flaky test'", "git commit -m 'reset --hard'", "git commit -m 'push it -f'"],
+		];
+		all("allow", everyday, start);
 	});
 });

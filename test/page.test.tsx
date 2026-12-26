@@ -62,7 +62,7 @@ it("only shows the rules to one who is no Admin of Pi", async () => {
 	assert.equal(on.screen.queryAllByRole("textbox").length + on.screen.queryAllByRole("button").length, 0);
 });
 
-it("asks with the whole command and its rule, and takes a yes", async () => {
+it("asks with the whole command and its rule, says what switching Guards off does, and takes a yes", async () => {
 	const on = await componentPage({ as: "participant" });
 	const workspace = await on.things.makeWorkspace({
 		kind: SessionWorkspace.name,
@@ -71,10 +71,11 @@ it("asks with the whole command and its rule, and takes a yes", async () => {
 		input: { model: null },
 		by: BY,
 	});
-	const request = await ask(sessionOf(workspace)!, "cd a &&\n  rm -rf b", "ask rm -r*");
+	const request = await ask(sessionOf(workspace)!, "cd a &&\n  rm -rf b", "ask rm * -r*");
 	on.render(<Question request={request} />);
-	assert.ok(await on.screen.findByText(/cd a &&\s+rm -rf b\s+Rule: ask rm -r\*/));
+	assert.ok(await on.screen.findByText(/cd a &&\s+rm -rf b\s+Rule: ask rm \* -r\*/));
 	await on.loaded();
+	assert.ok(on.screen.getByText(/Answer before you switch Guards off or remove it, or the command runs\./));
 	await on.user.click(on.screen.getByRole("button", { name: "Yes" }));
 	assert.deepEqual(await ended(request), { allow: true });
 });

@@ -1,7 +1,14 @@
 // The gate on every tool call of every conversation, a script's calls and those of subagents too. It is always installed
 // and asks the server for the rules at each pass. Durable blocks a call whose hook throws, so a gate that can't read the
 // rules or ask lets nothing through.
-import { agentTool, contribute, defineFacet, type RequestId } from "@earendil-works/pi-roam/v1";
+import {
+	agentTool,
+	type Context,
+	contribute,
+	defineFacet,
+	type RequestId,
+	SessionRequestWrites,
+} from "@earendil-works/pi-roam/v1";
 import { TerminalToolsKind } from "@earendil-works/pi-roam/v1/terminals";
 import {
 	chord,
@@ -53,9 +60,11 @@ export const gate = hook(ToolTask, {
 		const command = commandOf(call.name, call.arguments);
 		const said = [decideTool(rules, call.name), command === undefined ? undefined : decideCommand(rules, command)];
 		const decision = strictest(said.filter((one) => one !== undefined));
-		if (decision?.verdict === "deny")
-			return { block: `The guards refuse this (rule: ${decision.because}). Don't do it another way; ask a person.` };
 		const asked = await api.memo<Asked>(ASKED, context);
+		if (decision?.verdict === "deny") {
+			if (asked !== undefined) await takeBack(asked.request, context);
+			return { block: `The guards refuse this (rule: ${decision.because}). Don't do it another way; ask a person.` };
+		}
 		if (asked === undefined && decision?.verdict !== "ask") return undefined;
 
 		const whole = JSON.stringify([call.name, call.arguments]);
@@ -83,6 +92,13 @@ export const gate = hook(ToolTask, {
 		return { sleep: { signals: [RequestSettled.key(receipt.request)] } };
 	},
 });
+
+/** Asks nobody any longer about a call refused without them; a question that can't be taken back runs out by itself. */
+const takeBack = (request: RequestId, context: Context) =>
+	chord(async (ctx) => {
+		if (ctx.principal?.kind !== "worker") return;
+		await (await ctx.get(SessionRequestWrites, { session: ctx.principal.session })).withdraw({ request }, ctx);
+	}, context).catch(() => {});
 
 const isYes = ({ status, result }: RequestSettledValue) =>
 	status === "resolved" && (result as { allow?: unknown } | undefined)?.allow === true;

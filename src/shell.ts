@@ -7,6 +7,9 @@ export type Read = { readonly commands: readonly Command[]; readonly unclear: bo
 
 type HereDocument = { readonly command: Command; readonly end: string; readonly tabs: boolean; readonly raw: boolean };
 
+/** What `$'\n'` and the like stand for. */
+const ESCAPES: Readonly<Record<string, string>> = { n: "\n", t: "\t", r: "\r", "\\": "\\", "'": "'", '"': '"' };
+
 /** Reads `text` as a script, or as the `body` of a here-document, where only substitutions run. */
 export function readShell(text: string, as: "script" | "body" = "script"): Read {
 	const commands: Command[] = [];
@@ -123,11 +126,18 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 				add("", true);
 				add(quoted());
 			} else if (c === "$" && text[at] === "'") {
-				// Its escapes (`$'\x72m'`) can spell anything.
 				const [whole = "", inside = ""] = /^'((?:[^\\']|\\[\s\S])*)'/.exec(text.slice(at)) ?? [];
-				if (whole === "" || inside.includes("\\")) unclear = true;
+				if (whole === "") unclear = true;
 				at = whole === "" ? text.length : at + whole.length;
-				add(inside, true);
+				add(
+					inside.replace(/\\([\s\S])/g, (_, mark: string) => {
+						// The others (`\x72`) can spell anything.
+						const plain = ESCAPES[mark];
+						if (plain === undefined) unclear = true;
+						return plain ?? "";
+					}),
+					true,
+				);
 			} else if (c === "$" || c === "`") add(substitution(c));
 			else if (c === "#" && word === undefined) {
 				const end = text.indexOf("\n", at);
