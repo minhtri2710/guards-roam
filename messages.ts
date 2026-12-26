@@ -35,6 +35,9 @@ export const messages = guardsPlugin.messages({
 		ruleWords: (verdict: string, which: string) => `${verdict}: ${which}`,
 		inText: (line: string) => `In the text: ${line}`,
 		notOneRule: "This can't be a rule for a command: it starts with the word tool.",
+		quotesHelp:
+			"A command is matched without its quotes and backslashes, so this rule may never match. Write rm -rf x, not rm '-rf' x.",
+		toolSpaces: "A tool's name has no spaces, so this rule could never match.",
 		saveRule: "Save this rule",
 		cancel: "Cancel",
 		textFirst: "The text at the end of this page has changes that aren't saved. Save or discard them first.",

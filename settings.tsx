@@ -140,7 +140,8 @@ function AddRule({ held, edit, locked }: { readonly held: Held; readonly edit: E
 	};
 	const words = which.trim().replace(/\s+/g, " ");
 	const line = `${verdict} ${kind === "tool" ? "tool " : ""}${words}`;
-	const isRule = parseRules(line).rules[0]?.pattern.startsWith("tool ") === (kind === "tool");
+	const isTool = kind === "tool";
+	const isRule = parseRules(line).rules[0]?.pattern.startsWith("tool ") === isTool && !(isTool && words.includes(" "));
 	const ready = words !== "" && isRule && !locked;
 	const save = async () => {
 		if (!ready) return;
@@ -206,10 +207,13 @@ function AddRule({ held, edit, locked }: { readonly held: Held; readonly edit: E
 							<Text>
 								<InlineCode style={CODE}>{t("ruleWords", t(verdict), words)}</InlineCode>
 							</Text>
-							<RowNote>{t("inText", line)}</RowNote>
+							<RowNote>
+								<span style={{ display: "block", overflowWrap: "anywhere" }}>{t("inText", line)}</span>
+							</RowNote>
+							{!isTool && /['"\\]/.test(words) ? <Text>{t("quotesHelp")}</Text> : null}
 						</>
 					) : (
-						<Text>{t("notOneRule")}</Text>
+						<Text>{t(isTool ? "toolSpaces" : "notOneRule")}</Text>
 					)}
 				</>
 			) : null}
@@ -232,7 +236,8 @@ function AddRule({ held, edit, locked }: { readonly held: Held; readonly edit: E
 	);
 }
 
-type Draft = { readonly text: string; readonly was: string };
+/** `refused`: why it wasn't saved, until it is saved, changed or discarded. */
+type Draft = { readonly text: string; readonly was: string; readonly refused?: string };
 
 /** The text itself. While it has changes that aren't saved, the lists can't be changed: they show the saved one. */
 function TextForm({
@@ -254,6 +259,7 @@ function TextForm({
 	const save = async () => {
 		if (draft === undefined) return;
 		const result = await action.run((ctx) => edit.setRules({ rules: draft.text, was: draft.was }, ctx));
+		if (result.kind === "failed") setDraft((now) => now && { ...now, refused: result.error });
 		// Typed on while it was saved: what was saved is what the rest started from.
 		if (result.kind === "done")
 			setDraft((now) => (now === undefined || now.text === draft.text ? undefined : { ...now, was: draft.text }));
@@ -285,7 +291,7 @@ function TextForm({
 							{t("save")}
 						</Button>
 					</Stack>
-					<ErrorLine text={action.error} />
+					<ErrorLine text={draft?.refused} />
 				</Stack>
 			</ProgressiveDisclosure.Panel>
 		</ProgressiveDisclosure.Root>

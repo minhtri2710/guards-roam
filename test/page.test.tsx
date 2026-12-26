@@ -10,16 +10,16 @@ import { waitFor, within } from "@testing-library/dom";
 import { RulesKind } from "../contract.ts";
 import { RulesSettings, SETTINGS_READ } from "../settings.tsx";
 import { DEFAULT_RULES } from "../src/rules.ts";
-import { ask, ended } from "./page.node.ts";
+import { ask, change, ended } from "./page.node.ts";
 
 const BY: Source = { kind: "plugin", plugin: ids.plugin("test.maker") };
 const NO_ROUTE = { value: undefined, inner: [], go: () => {}, replace: () => {} };
 
 type Rules = IdOf<typeof RulesKind>;
-function Shown({ rules, at }: { rules: Rules; at: WorkspaceId }) {
+function Shown({ rules, at, readOnly = false }: { rules: Rules; at: WorkspaceId; readOnly?: boolean }) {
 	const hold = useThing(RulesKind, at, rules, SETTINGS_READ);
 	return hold.kind === "ready" ? (
-		<RulesSettings held={hold.held} kept={null} readOnly={false} route={NO_ROUTE} thing={rules} workspace={at} />
+		<RulesSettings held={hold.held} kept={null} readOnly={readOnly} route={NO_ROUTE} thing={rules} workspace={at} />
 	) : null;
 }
 
@@ -111,6 +111,62 @@ it("shows the rules as Block, Ask me and Allow, adds one in steps and removes on
 	assert.equal((on.screen.getByRole("button", { name: "Add a rule" }) as HTMLButtonElement).disabled, false);
 	await on.setViewport({ width: 390, height: 844, phone: true });
 	assert.ok(document.documentElement.scrollWidth <= innerWidth, "fits a phone");
+});
+
+it("gives an Admin no controls where the page is read only", async () => {
+	const on = await componentPage({ as: "owner" });
+	const row = (await on.things.placesIn(on.pi)).find(({ kind }) => kind === RulesKind.name)!;
+	on.render(<Shown rules={row.thing as Rules} at={on.pi} readOnly />);
+	await on.screen.findByRole("region", { name: "Ask me" });
+	await on.loaded();
+	assert.equal(on.screen.queryAllByRole("textbox").length + on.screen.queryAllByRole("button").length, 0);
+});
+
+it("saves no text over another Admin's change, and keeps what was typed until it is discarded", async () => {
+	const on = await settings("owner");
+	const rules = (await on.things.placesIn(on.pi)).find(({ kind }) => kind === RulesKind.name)!.thing as Rules;
+	await on.user.click(await on.screen.findByRole("button", { name: "Edit as text" }));
+	const field = (await on.screen.findByRole("textbox", { name: "Rules" })) as HTMLTextAreaElement;
+	await on.loaded();
+	await on.user.click(field);
+	field.setSelectionRange(field.value.length, field.value.length);
+	await on.user.keyboard("ask mine");
+	await change(on.pi, rules, "ask theirs\n");
+	await on.screen.findByText("theirs");
+	await on.user.click(on.screen.getByRole("button", { name: "Save" }));
+	await on.loaded();
+	assert.ok(on.screen.queryByText(/Somebody changed the rules since/) !== null, "the save is refused");
+	assert.equal(field.value, `${DEFAULT_RULES}ask mine`);
+	await on.user.click(on.screen.getByRole("button", { name: "Discard" }));
+	assert.equal(field.value, "ask theirs\n");
+	assert.equal(on.screen.queryByText(/Somebody changed the rules since/), null);
+});
+
+it("says when a new rule could never match, and shows a long one whole on a phone", async () => {
+	const on = await settings("owner");
+	await on.setViewport({ width: 390, height: 844, phone: true });
+	const press = async (name: string) => on.user.click(await on.screen.findByRole("button", { name }));
+	const type = async (name: string, text: string) => {
+		const field = on.screen.getByRole("textbox", { name });
+		await on.user.clear(field);
+		await on.user.type(field, text);
+	};
+	const save = () => on.screen.getByRole("button", { name: "Save this rule" }) as HTMLButtonElement;
+	await press("Add a rule");
+	await press("Block");
+	await press("A command");
+	await type("Which command", "rm '-rf' x");
+	assert.ok(on.screen.getByText(/without its quotes and backslashes/));
+	await type("Which command", "a".repeat(80));
+	assert.equal(on.screen.queryByText(/without its quotes and backslashes/), null);
+	const line = on.screen.getByText(/^In the text: deny a+$/);
+	assert.ok(line.getBoundingClientRect().right <= innerWidth && line.scrollWidth <= line.clientWidth + 1);
+	assert.equal(save().disabled, false);
+	await press("A tool");
+	await type("Which tool", "read file");
+	assert.ok(on.screen.getByText(/A tool's name has no spaces/));
+	assert.equal(save().disabled, true);
+	assert.equal(saves(on).length, 0);
 });
 
 it("asks with the whole command and its rule, says what switching Guards off does, and takes a yes", async () => {
