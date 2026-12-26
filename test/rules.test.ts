@@ -265,6 +265,43 @@ describe("caught", () => {
 		all("deny", ["coproc sh '{'", "coproc sh '{' a", "coproc a { sh b; }"], parseRules("deny sh *"));
 	});
 
+	it("where a word that looks like the shell's own is quoted, and so a program's name", () => {
+		const rules = parseRules("allow ls *\nallow rm *\notherwise deny");
+		const heads = [
+			"'{'",
+			"\\{",
+			'"!"',
+			"'if'",
+			"th'en'",
+			"\\do",
+			"'for'",
+			"'case'",
+			"'function'",
+			"'A=1'",
+			"A'='1",
+			"'coproc'",
+		];
+		all(
+			"deny",
+			[...heads, "A=1 {", "A=1 for"].map((head) => `${head} ls`),
+			rules,
+		);
+		all(
+			"allow",
+			["{ ls; }", "! ls", "if ls; then ls; fi", "A='1' ls", "a['x']=1 ls", "for a in b; do ls; done"],
+			rules,
+		);
+		// Read as the shell's own too: a question more, never one less.
+		all(
+			"ask",
+			heads.slice(0, 6).map((head) => `${head} rm -rf x`),
+		);
+	});
+
+	it("in a loop without in", () => {
+		all("ask", ["for a do rm -rf x; done", "select a do rm -rf x; done", "f() { for a do rm -rf x; done; }"]);
+	});
+
 	it("as a question in a line too long to follow, soon", () => {
 		const start = performance.now();
 		all("ask", [`ssh h ${"w ".repeat(20_000)}`, `git add ${"w ".repeat(20_000)}`]);

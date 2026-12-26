@@ -15,6 +15,8 @@
   alias given with `-c` are asked about. So are more harmless lines; the README lists them.
 - More programs that run others: `npx`, `npm exec`, `uv run`, `docker exec`, `flock`, `mise` and the like. Also `sh -- -`, `ash`,
   `fish`, `csh`, `tcsh` and `bash /dev/fd/0` behind a pipe.
+- A quoted word that looks like the shell's own (`'{' x`, `'for' x`) is judged as a program's name too, and the body of
+  `for a do …; done` is read.
 - A line too long to follow is asked about soon, instead of read for many seconds.
 - A rule that turns to deny while a call waits takes its question back.
 

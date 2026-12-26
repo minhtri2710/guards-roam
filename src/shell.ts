@@ -1,8 +1,11 @@
 // Reads a shell command line as bash splits it, far enough to say which commands it runs and with which words: quotes,
 // chains, groups, substitutions, here-documents. It expands nothing: `$X` stays `$X`. What it can't follow is `unclear`.
 
-/** `words` without quotes and redirections; `input`: the here-documents and here-strings it reads. */
-export type Command = { readonly words: string[]; readonly input: string[] };
+/**
+ * `words` without quotes and redirections; `bare`: how many letters each has before its first quote or backslash, all of
+ * them without one; `input`: the here-documents and here-strings it reads.
+ */
+export type Command = { readonly words: string[]; readonly bare: number[]; readonly input: string[] };
 export type Read = { readonly commands: readonly Command[]; readonly unclear: boolean };
 
 type HereDocument = { readonly command: Command; readonly end: string; readonly tabs: boolean; readonly raw: boolean };
@@ -82,12 +85,13 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 
 	/** Commands up to the end of the text or, `nested`, to behind the `)` that closes them. `sums`: `((` begins it. */
 	const script = (nested: boolean, sums = false): void => {
-		let command: Command = { words: [], input: [] };
+		let command: Command = { words: [], bare: [], input: [] };
 		let word: string | undefined;
 		/** The command's words and the current one with the escapes of `$'…'` as written. */
 		let written: string[] = [];
 		let raw = "";
 		let isQuoted = false;
+		let bare = 0;
 		/** What the next word is, when it is none of the command's. */
 		let next: "target" | "string" | "document" | "tabbed document" | undefined;
 		let documents: HereDocument[] = [];
@@ -96,6 +100,7 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 			if (word === undefined) return;
 			if (next === undefined) {
 				command.words.push(word);
+				command.bare.push(isQuoted ? bare : Number.POSITIVE_INFINITY);
 				written.push(raw);
 			} else if (next === "string") command.input.push(...new Set([word, raw]));
 			else if (next !== "target")
@@ -111,11 +116,12 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 			if (command.words.length > 0 || command.input.length > 0 || documents.some((one) => one.command === command))
 				commands.push(command);
 			if (written.some((one, index) => one !== command.words[index]))
-				commands.push({ words: written, input: command.input });
-			command = { words: [], input: [] };
+				commands.push({ words: written, bare: command.bare, input: command.input });
+			command = { words: [], bare: [], input: [] };
 			written = [];
 		};
 		const add = (more: string, quotes = false, asWritten = more) => {
+			if (quotes && !isQuoted) bare = (word ?? "").length;
 			word = (word ?? "") + more;
 			raw += asWritten;
 			isQuoted ||= quotes;

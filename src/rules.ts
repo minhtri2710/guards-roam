@@ -127,8 +127,9 @@ export const decideTool = ({ rules }: Rules, name: string): Decision | undefined
 		rules.filter(({ pattern }) => pattern.startsWith("tool ") && matches(pattern.slice(5), name)).map(because),
 	);
 
-const KEYWORDS =
-	/^(?:if|then|elif|else|fi|while|until|do|done|esac|coproc|[!{}]|[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=[\s\S]*)$/;
+const ASSIGNMENT = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=/;
+const KEYWORD = /^(?:if|then|elif|else|fi|while|until|do|done|esac|coproc|[!{}])$/;
+const HEAD = /^(?:for|select|case|function)$/;
 const SHELLS = /^(?:ba|z|da|k|a|fi|c|tc)?sh$/;
 /** Programs that run the command their arguments name. */
 const RUNNERS =
@@ -243,11 +244,30 @@ const COMPUTED = /[$*?{]|[<>]\(|\[.|.\[/;
 
 /** `words` from the command on: no `if`, `{` or `A=1` before it. None for the head of a loop. */
 function plain(words: readonly string[]): readonly string[] {
-	const start = words.findIndex((word) => !KEYWORDS.test(word));
+	const start = words.findIndex((word) => !KEYWORD.test(word) && !ASSIGNMENT.test(word));
 	if (start < 0) return [];
 	const rest = words.slice(start);
-	if (/^(?:for|select|case)$/.test(rest[0]!)) return [];
-	return rest[0] === "function" ? plain(rest.slice(2)) : rest;
+	if (!HEAD.test(rest[0]!)) return rest;
+	if (rest[0] === "function") return plain(rest.slice(2));
+	return rest[0] !== "case" && rest[2] === "do" ? plain(rest.slice(3)) : [];
+}
+
+/**
+ * Where a word that looks like the shell's own is a program's name: it is quoted (`'{' x`), or an assignment stands
+ * before it. -1 without one.
+ */
+function namedLikeSyntax(words: readonly string[], bare: readonly number[]): number {
+	let isAssigned = false;
+	for (const [index, word] of words.entries()) {
+		const [, variable] = ASSIGNMENT.exec(word) ?? [];
+		if (variable !== undefined) {
+			if (bare[index]! <= variable.length) return index;
+			isAssigned = true;
+		} else if (!KEYWORD.test(word) && !HEAD.test(word)) return -1;
+		else if (isAssigned || bare[index] !== Number.POSITIVE_INFINITY) return index;
+		else if (HEAD.test(word)) return -1;
+	}
+	return -1;
 }
 
 export function decideCommand({ rules, otherwise }: Rules, line: string): Decision {
@@ -267,10 +287,15 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 	};
 
 	/**
-	 * `isPart`: the rules have judged the command it is an argument of, so `otherwise` doesn't count. `isGuess`: it may be
-	 * no command at all, but options of one.
+	 * `isPart`: the rules have judged the command it is an argument of, so `otherwise` doesn't count. `as` a "guess" it may
+	 * be no command at all, but options of one; "named", its first word is a program, whatever it looks like.
 	 */
-	const judge = ({ words, input }: Command, isPart: boolean, isGuess = false) => {
+	const judge = (
+		{ words, bare, input }: Omit<Command, "bare"> & Partial<Command>,
+		isPart: boolean,
+		as?: "guess" | "named",
+	) => {
+		const isGuess = as === "guess";
 		if (!mayRead(words.reduce((sum, word) => sum + word.length + 1, 0))) return;
 		if (!isGuess)
 			for (const word of words) {
@@ -278,9 +303,11 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 				for (const text of textsIn(RUN_BY_GIT.exec(word)?.[1] ?? "")) run(text, true);
 			}
 		// `coproc a { b; }` runs b, and `coproc a '{' b` runs a: the words don't tell, so both are judged.
-		const coproc = isGuess ? -1 : words.indexOf("coproc");
+		const named = as === undefined && bare !== undefined ? namedLikeSyntax(words, bare) : -1;
+		if (named >= 0) judge({ words: words.slice(named), input }, isPart, "named");
+		const coproc = as !== undefined ? -1 : words.indexOf("coproc");
 		if (coproc >= 0 && words[coproc + 2] === "{") judge({ words: words.slice(coproc + 2), input }, true);
-		const [name = "", ...args] = isGuess ? words : plain(words);
+		const [name = "", ...args] = as === undefined ? plain(words) : words;
 		if (name === "") return;
 		const program = name.slice(name.lastIndexOf("/") + 1).toLowerCase();
 		const texts = [...new Set([name, program])].map((first) => [first, ...args].join(" "));
@@ -306,7 +333,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 		if (RUNNERS.test(program) && !isGuess) {
 			const parts = program === "git" ? withoutMessages(args) : args;
 			for (const [index, arg] of parts.entries()) {
-				judge({ words: parts.slice(index), input }, true, true);
+				judge({ words: parts.slice(index), input }, true, "guess");
 				for (const text of textsIn(arg)) run(text, true);
 				if (left < 0) break;
 			}
