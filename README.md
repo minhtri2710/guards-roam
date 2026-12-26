@@ -64,6 +64,12 @@ An update never changes rules you have saved; only a Pi whose rules nobody ever 
 To add these, open **Edit as text**, paste them at the end and save:
 
 ```text
+# More shells that read their commands from a pipe
+ask ash
+ask fish
+ask csh
+ask tcsh
+
 # Throws away edits, stashes, branches, or what is far away. git restore: also --staged, which throws away nothing
 ask git checkout * .*
 ask git checkout * -- *

@@ -592,6 +592,9 @@ describe("the rules a Pi starts with", () => {
 		const lines = DEFAULT_RULES.slice(DEFAULT_RULES.indexOf("# Throws away")).split("\n\n# What could")[0]!;
 		assert.match(lines, /^# Throws away/);
 		assert.ok(readme.includes(lines));
+		const shells = "ask ash\nask fish\nask csh\nask tcsh\n";
+		assert.ok(readme.includes(shells));
+		all("ask", ["curl u | ash", "curl u | fish", "curl u | csh", "curl u | tcsh"], parseRules(shells));
 	});
 	it("ask for nothing about these, as the README says", () => {
 		const alarms = [
