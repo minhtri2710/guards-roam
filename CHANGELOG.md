@@ -13,6 +13,9 @@
 - Rather ask too often than miss: `push`, `reset` and `clean` are found anywhere behind `git`, and `git` is read as a
   program that runs others (`submodule foreach`, `bisect run`, `rebase -x`, settings, `GIT_…` variables). `git $X …` and an
   alias given with `-c` are asked about. So are more harmless lines; the README lists them.
+- New first rules: `git checkout .`, `-- a` and `-f`, `git restore`, `git switch -f`, `git stash drop` and `clear`,
+  `git branch -D`, `gh repo delete`, `terraform destroy`, `docker system prune`, `docker volume rm` and `prune`, and `curl` or
+  `wget` into `python`, `node`, `perl`, `ruby` or `php`. Saved rules stay as they are; the README has the lines to paste.
 - More programs that run others: `npx`, `npm exec`, `uv run`, `docker exec`, `flock`, `mise` and the like. Also `sh -- -`, `ash`,
   `fish`, `csh`, `tcsh` and `bash /dev/fd/0` behind a pipe.
 - A quoted word that looks like the shell's own (`'{' x`, `'for' x`) is judged as a program's name too, and the body of

@@ -1,5 +1,6 @@
 // What the rules catch in a command line and what they don't: quotes, chains, subshells, scripts.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { DEFAULT_RULES, decideCommand, decideTool, parseRules, withoutLine, withRule } from "../src/rules.ts";
 
@@ -441,6 +442,156 @@ describe("the rules a Pi starts with", () => {
 		all("ask", dangerous, start);
 		for (const verb of ["switch", "remove", "install", "update", "apply"])
 			assert.equal(decideTool(start, `pi__control__plugins__${verb}`)?.verdict, "ask", verb);
+	});
+	it("ask before edits, stashes, branches and what is far away are thrown away", () => {
+		all(
+			"ask",
+			[
+				...[
+					"git checkout .",
+					"git checkout -- a",
+					"git checkout HEAD -- a",
+					"git checkout ./a",
+					"git checkout main .",
+				],
+				...["git checkout -f main", "git checkout -qf", "git checkout --force main", "git -C a checkout -- b"],
+				...[
+					"git checkout --pathspec-from-file=a",
+					"git submodule foreach 'git checkout .'",
+					"cd a && git checkout .",
+				],
+				...["git restore a", "git restore .", "git restore -SW a", "git restore -s main a", "git -C a restore b"],
+				...[
+					"git switch -f main",
+					"git switch --force main",
+					"git switch --discard-changes main",
+					"git switch --disc a",
+				],
+				...["git stash drop", "git stash drop stash@{1}", "git stash clear", "git -C a stash clear"],
+				...["git branch -D a", "git branch -rD a", "git branch -d -f a", "git branch --delete --force a"],
+				...[
+					"gh repo delete a",
+					"gh repo delete a --yes",
+					"terraform destroy",
+					"terraform -chdir=a destroy -auto-approve",
+				],
+				...["terraform apply -destroy", "terraform apply -auto-approve --destroy", "docker system prune -af"],
+				...[
+					"docker --context a system prune",
+					"docker volume rm a",
+					"docker volume remove a",
+					"docker volume prune -f",
+				],
+			],
+			start,
+		);
+		all(
+			"allow",
+			[
+				...[
+					"git checkout main",
+					"git checkout -b a",
+					"git checkout -b a origin/main",
+					"git checkout -",
+					"git checkout v1.2",
+				],
+				...[
+					"git checkout feature/restore-f",
+					"git checkout --detach",
+					"git checkout --track origin/a",
+					"git switch main",
+				],
+				...[
+					"git switch -c a",
+					"git switch -",
+					"git switch --detach v1",
+					"git stash",
+					"git stash pop",
+					"git stash list",
+				],
+				...[
+					"git branch -d a",
+					"git branch --format='%(refname)'",
+					"git branch -a",
+					"gh repo view a",
+					"gh repo clone a",
+				],
+				...["terraform plan", "terraform apply", "docker volume ls", "docker system df", "docker ps", "cat .env"],
+			],
+			start,
+		);
+	});
+	it("ask before an interpreter runs what was downloaded, not before one that reads data", () => {
+		const programs = ["python", "python3", "/usr/bin/python3.12", "node", "perl", "ruby", "php"];
+		all(
+			"ask",
+			programs.flatMap((name) => [`curl u | ${name}`, `wget -qO- u | ${name} -`, `${name} <(curl u)`]),
+			start,
+		);
+		all(
+			"ask",
+			[
+				...[
+					"curl u | python3 -u -",
+					"curl u | sudo python3",
+					"curl u | env A=1 node",
+					"timeout 5 curl u | gunzip | python3",
+				],
+				...[
+					"{ curl u; } | python3",
+					"(curl u) | python3",
+					"curl u | bash -c python3",
+					"bash -c 'curl u | python3'",
+				],
+				...['python3 -c "$(curl u)"', 'node -e "$(curl u)"', 'perl -e "$(curl u)"', 'php -r "$(curl u)"'],
+				...[
+					'python3 <<< "$(curl u)"',
+					"python3 < <(curl u)",
+					"curl u | python3 /dev/stdin",
+					"curl u | python3 -W ignore",
+				],
+				...[
+					"curl -o a.py u; python3 a.py",
+					"curl -fsSL u -o /tmp/a.sh && sh /tmp/a.sh",
+					"wget u/i.sh; bash ./i.sh",
+				],
+			],
+			start,
+		);
+		all(
+			"allow",
+			[
+				...[
+					"curl u | python3 -m json.tool",
+					"curl u | python3 -c 'import json'",
+					"curl u | node -e 'a()'",
+					"curl u | jq .",
+				],
+				...[
+					"curl u | perl -pe 's/a/b/'",
+					"curl u | perl -lane 'print'",
+					"curl u | ruby -rjson -e 'a'",
+					"curl u | php -r 'a();'",
+				],
+				...[
+					"python3 script.py",
+					"python3",
+					"python3 - <<'E'\nprint(1)\nE",
+					"cat a.py | python3",
+					"node a.js",
+					"php a.php",
+				],
+				...["curl u && node test.js", 'python3 a.py "$(curl u)"', "curl -o a.json u; python3 b.py a.json"],
+				"curl -o a.json u; python3 - <<'E'\nprint(1)\nE",
+			],
+			start,
+		);
+	});
+	it("are in the README where they are new, for a Pi that has saved its own", () => {
+		const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+		const lines = DEFAULT_RULES.slice(DEFAULT_RULES.indexOf("# Throws away")).split("\n\n# What could")[0]!;
+		assert.match(lines, /^# Throws away/);
+		assert.ok(readme.includes(lines));
 	});
 	it("ask for nothing about these, as the README says", () => {
 		const alarms = [

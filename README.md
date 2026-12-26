@@ -39,12 +39,16 @@ ask tool pi__control__plugins__switch
   `git push` (and `npm -w a publish`), `bash -x a.sh` as `bash a.sh`, and a shell that reads its commands from a pipe,
   such as `bash -s -- a`, as `bash`. An `allow` matches only the words as they stand, and
   a match in other words never makes a call freer than `otherwise` does.
+- `* | python` is an interpreter whose program comes from `curl` or `wget`: `curl … | python3`, `python3 -c "$(curl …)"`,
+  `curl -o a.py …; python3 a.py`. So for `node`, `perl`, `ruby` and `php`; a shell fed so is matched as `sh` alone. One that
+  only reads downloaded data (`curl … | python3 -m json.tool`, `… | node -e '…'`) is not meant, nor is any other pipe.
 - `otherwise` is for a command no rule matches; `allow` without the line.
 - `tool` and a name is a tool, whatever its arguments: also one of an MCP server. `otherwise` is not for tools.
 - Write a command without quotes: `rm '-rf' x` is matched as `rm -rf x`.
 
 **It rather asks too often than misses one.** It starts with rules that ask before `sudo`, `rm -r`, `find -delete`, `dd`, a push that forces or deletes,
-`git reset --hard`, `git clean -f`, `npm publish`, `curl … | sh`, `bash <(curl …)` and a few more, and before an agent installs, removes, updates, applies or switches a
+`git reset --hard`, `git clean -f`, `git checkout .`, `git restore`, `git stash drop`, `git branch -D`, `gh repo delete`,
+`terraform destroy`, `docker system prune`, `docker volume rm`, `npm publish`, `curl … | sh`, `curl … | python3`, `bash <(curl …)` and a few more, and before an agent installs, removes, updates, applies or switches a
 plugin. Everything else runs.
 
 When a rule asks, the call waits. Its card stands under the call and in the Inbox of everyone who has Participant or
@@ -53,6 +57,43 @@ there too, for all of them to read. Yes runs this one call; No and Decline refus
 end of the question's time. The wait outlasts a restart of Pi.
 If you change the rules while a call waits, the new ones hold for it; one they deny is refused when the call is looked
 at next (an answer, a restart, a plugin change), and its question is taken back.
+
+### New first rules in a Pi that has its own
+
+An update never changes rules you have saved; only a Pi whose rules nobody ever changed gets the new first rules by itself.
+To add these, open **Edit as text**, paste them at the end and save:
+
+```text
+# Throws away edits, stashes, branches, or what is far away. git restore: also --staged, which throws away nothing
+ask git checkout * .*
+ask git checkout * -- *
+ask git checkout * -f*
+ask git checkout * --f*
+ask git checkout * --pathspec*
+ask git restore *
+ask git switch * -f*
+ask git switch * --f*
+ask git switch * --di*
+ask git stash drop *
+ask git stash clear *
+ask git branch * -D*
+ask git branch * -f*
+ask git branch * --forc*
+ask gh repo delete *
+ask terraform * destroy *
+ask terraform * apply * -destroy*
+ask terraform * apply * --destroy*
+ask docker * system prune *
+ask docker * volume r*
+ask docker * volume prune *
+
+# An interpreter whose program comes from curl or wget. python is also python3
+ask * | python
+ask * | node
+ask * | perl
+ask * | ruby
+ask * | php
+```
 
 ## What it judges
 
@@ -81,9 +122,10 @@ If it can't read the rules, nothing runs.
 - **The same thing in other words.** `rm $FLAGS x` hides the flags, `env $TOOL` the program, `mv x /tmp` is no `rm`.
   A command's name behind an empty expansion, or put together in another rare way, can pass too. So do
   `fd x --exec=rm -rf`, `source /dev/stdin <<< 'rm -rf x'`, `kubectl exec a -- rm -rf x` and `pnpm publish`.
-- **What the first rules don't name:** `git checkout .`, `git restore`, `git stash drop`, `git branch -D`, `rm a b`,
-  `chmod -R`, `curl … | python3`, `curl -o a.sh …; sh a.sh`, `docker system prune`, `DROP TABLE`, `gh repo delete`,
-  `terraform destroy`, reading `.env`. Add a line for what matters to you.
+- **What the first rules don't name:** `git checkout a.ts` without `--` (it looks like a branch), `rm a b`, `chmod -R`,
+  `docker compose down -v`, `DROP TABLE`, `gh release delete`, reading `.env`, a downloaded script run by its own name or
+  saved with `>` (`curl … > a.sh; sh a.sh`, `./a.sh`), and other interpreters (`curl … | deno run -`). Add a line for what
+  matters to you.
 - **Redirections.** `echo a > /etc/hosts` is `echo a` to a rule.
 - **Files changed without a command:** the `write` and `edit` tools, unless a rule names the whole tool.
 - **Other tools:** what an MCP server or a plugin does by itself, unless a rule names the tool.
@@ -103,7 +145,7 @@ It matches words and, if in doubt, asks. So with the first rules it also asks ab
 - a text or a name with the words of a rule: `git commit -m 'clean up - fix'`, `git commit -m 'push it -f'`,
   `git log push-fix --decorate`, `git grep 'sudo a'`, `rm 'my -r file'`, `npm run publish`, `npm test -- --grep publish`;
 - harmless forms of a command: `git clean -n src/file.ts`, `git push --force-if-includes`, `npm publish --dry-run`,
-  `git rm -r a`, `git $OPTS status`, `git config alias.co checkout`;
+  `git restore --staged a`, `git rm -r a`, `git $OPTS status`, `git config alias.co checkout`;
 - the name of a shell among the words of a program that runs others: `xargs grep bash`, `command -v bash`,
   `find . -name sh`, `fd -e sh`, `docker exec -it web bash`;
 - what it can't read: `eval "$(ssh-agent -s)"`, `$EDITOR a`, `IFS=$'\n' read a`, `x=$((1 << 3))`, `files=(*.ts)`, some `case` and

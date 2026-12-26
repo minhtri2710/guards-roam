@@ -57,6 +57,36 @@ ask zsh <()*
 ask source <()*
 ask . <()*
 
+# Throws away edits, stashes, branches, or what is far away. git restore: also --staged, which throws away nothing
+ask git checkout * .*
+ask git checkout * -- *
+ask git checkout * -f*
+ask git checkout * --f*
+ask git checkout * --pathspec*
+ask git restore *
+ask git switch * -f*
+ask git switch * --f*
+ask git switch * --di*
+ask git stash drop *
+ask git stash clear *
+ask git branch * -D*
+ask git branch * -f*
+ask git branch * --forc*
+ask gh repo delete *
+ask terraform * destroy *
+ask terraform * apply * -destroy*
+ask terraform * apply * --destroy*
+ask docker * system prune *
+ask docker * volume r*
+ask docker * volume prune *
+
+# An interpreter whose program comes from curl or wget. python is also python3
+ask * | python
+ask * | node
+ask * | perl
+ask * | ruby
+ask * | php
+
 # What could switch these guards off
 ask pi-roam *
 ask tool pi__control__plugins__switch
@@ -194,6 +224,38 @@ function otherWords(program: string, args: readonly string[]): string[] {
 	return texts.map((words) => [program, ...words].join(" "));
 }
 
+/** Per interpreter: the option that holds its program (or names a module), and the options that take the next word. */
+const INTERPRETERS: Readonly<Record<string, readonly [RegExp, RegExp]>> = {
+	python: [/^-[A-Za-z]*[cm]/, /^-[WX]$/],
+	node: [/^(?:-[a-z]*[ep]|--(?:eval|print)(?:=.*)?)$/s, /^(?:-[rC]|--(?:require|import|loader|conditions))$/],
+	perl: [/^-(?![MI])\w*[eE]/, /^-I$/],
+	ruby: [/^-(?![rI])\w*e/, /^-[rIC]$/],
+	php: [/^(?:-r|--run)/, /^-[dcz]$/],
+};
+
+/**
+ * What runs a download, for `ask` and `deny`: `sh` or `curl | python`, when `program` takes its program from its input, a
+ * substitution or a file that `fetched`, the words of the line's `curl` and `wget` calls so far, names.
+ */
+function runsDownload(program: string, { words, input }: Pick<Command, "words" | "input">, fetched: string): string[] {
+	if (fetched === "") return [];
+	const [, name = ""] = /^([a-z]+?)[\d.]*$/.exec(program) ?? [];
+	const [holdsCode, takesNext] = Object.hasOwn(INTERPRETERS, name) ? INTERPRETERS[name]! : [/^-\w*c/, SHELL_TAKES[1]!];
+	const text = SHELLS.test(program) ? program : Object.hasOwn(INTERPRETERS, name) ? `curl | ${name}` : undefined;
+	if (text === undefined) return [];
+	let at = 1;
+	for (; /^-./.test(words[at] ?? "") && words[at] !== "--"; at++) {
+		if (holdsCode.test(words[at]!)) return `${words[at]} ${words[at + 1]}`.includes("$()") ? [text] : [];
+		if (takesNext.test(words[at]!)) at++;
+	}
+	if (words[at] === "--") at++;
+	const script = words[at] ?? "-";
+	const runs = STDIN.test(script)
+		? input.length === 0 || input.some((one) => one.includes("$()"))
+		: script.startsWith("<()") || fetched.includes(script.slice(script.lastIndexOf("/") + 1));
+	return runs ? [text] : [];
+}
+
 /** Variables that name a command git or a pager runs, and those that give git other settings or programs. */
 const RUN_BY_GIT = /^(?:GIT_\w+|PAGER|EDITOR|VISUAL)\+?=([\s\S]*)$/;
 const SETS_GIT = /^GIT_(?:CONFIG_(?:PARAMETERS|COUNT|KEY|VALUE)|EXEC_PATH)/;
@@ -276,6 +338,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 	const unclear = (what: string) => found.push({ verdict: "ask", because: what });
 	let left = MAX_COMMANDS;
 	let letters = MAX_LETTERS;
+	let fetched = "";
 	/** Whether so many letters may still be read; the first that may not makes the line a question. */
 	const mayRead = (length: number) => {
 		if (left < 0) return false;
@@ -314,7 +377,13 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 		const plainly = rules.filter(({ pattern }) => texts.some((text) => matches(pattern, text)));
 		if (plainly.length === 0 && !isPart) found.push({ verdict: otherwise, because: `otherwise ${otherwise}` });
 		// Read more finely, a call may only get stricter: no `allow`, and `otherwise` stands.
-		const closely = [...new Set([...texts, ...otherWords(program, args)])];
+		const closely = [
+			...new Set([
+				...texts,
+				...otherWords(program, args),
+				...runsDownload(program, { words: [name, ...args], input }, fetched),
+			]),
+		];
 		const strict = rules.filter(
 			({ verdict, pattern }) => verdict !== "allow" && closely.some((text) => matches(pattern, text, true)),
 		);
@@ -338,6 +407,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 				if (left < 0) break;
 			}
 		}
+		if (!isGuess && words.some((word) => /(?:^|\/)(?:curl|wget)$/i.test(word))) fetched += ` ${words.join(" ")}`;
 	};
 	const run = (text: string, isPart: boolean) => {
 		if (text !== line && !mayRead(text.length)) return;
