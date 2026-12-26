@@ -4,7 +4,8 @@ import { type Command, readShell } from "./shell.ts";
 
 const VERDICTS = ["allow", "ask", "deny"] as const;
 export type Verdict = (typeof VERDICTS)[number];
-type Rule = { readonly verdict: Verdict; readonly pattern: string };
+/** `line`: where it stands in the text, from 1. */
+export type Rule = { readonly verdict: Verdict; readonly pattern: string; readonly line: number };
 /** `otherwise`: for a command that no rule matches. `problems`: the numbers of the lines that are no rule. */
 export type Rules = {
 	readonly rules: readonly Rule[];
@@ -74,10 +75,21 @@ export function parseRules(text: string): Rules {
 		const verdict = VERDICTS.find((each) => each === (word === "otherwise" ? pattern : word));
 		if (verdict === undefined) problems.push(index + 1);
 		else if (word === "otherwise") otherwise = verdict;
-		else rules.push({ verdict, pattern });
+		else rules.push({ verdict, pattern, line: index + 1 });
 	}
 	return { rules, otherwise, problems };
 }
+
+/** `text` with the rule `rule` as its last line. */
+export const withRule = (text: string, rule: string): string =>
+	`${text}${text === "" || text.endsWith("\n") ? "" : "\n"}${rule}\n`;
+
+/** `text` without its line `line`, counted from 1. */
+export const withoutLine = (text: string, line: number): string =>
+	text
+		.split("\n")
+		.filter((_, index) => index !== line - 1)
+		.join("\n");
 
 /**
  * Whether `text` is `pattern`: each part between the stars is looked for once, so no pattern is slow. `noWord`: a star

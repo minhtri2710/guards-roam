@@ -6,7 +6,7 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { RequestSheet, useRequest, useThing } from "@earendil-works/pi-roam/v1/web";
-import { waitFor } from "@testing-library/dom";
+import { waitFor, within } from "@testing-library/dom";
 import { RulesKind } from "../contract.ts";
 import { RulesSettings, SETTINGS_READ } from "../settings.tsx";
 import { DEFAULT_RULES } from "../src/rules.ts";
@@ -35,6 +35,7 @@ const saves = (on: ComponentPage) => on.calls.log.filter(({ method }) => method 
 
 it("saves the rules a person wrote, and no line that is no rule", async () => {
 	const on = await settings("owner");
+	await on.user.click(await on.screen.findByRole("button", { name: "Edit as text" }));
 	const field = (await on.screen.findByRole("textbox", { name: "Rules" })) as HTMLTextAreaElement;
 	assert.equal(field.value, DEFAULT_RULES);
 	const save = on.screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
@@ -49,7 +50,7 @@ it("saves the rules a person wrote, and no line that is no rule", async () => {
 	await on.user.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}sk x");
 	await waitFor(() => assert.equal(save.disabled, false));
 	await on.user.click(save);
-	await waitFor(() => assert.deepEqual(saves(on), [[{ rules: `${DEFAULT_RULES}ask x` }]]));
+	await waitFor(() => assert.deepEqual(saves(on), [[{ rules: `${DEFAULT_RULES}ask x`, was: DEFAULT_RULES }]]));
 	await waitFor(() => assert.equal(save.disabled, true));
 	assert.equal(field.value, `${DEFAULT_RULES}ask x`);
 	await on.setViewport({ width: 390, height: 844, phone: true });
@@ -60,6 +61,56 @@ it("only shows the rules to one who is no Admin of Pi", async () => {
 	const on = await settings("editor");
 	assert.ok(await on.screen.findByText(/^# allow, ask or deny, then a command/));
 	assert.equal(on.screen.queryAllByRole("textbox").length + on.screen.queryAllByRole("button").length, 0);
+});
+
+it("shows the rules as Block, Ask me and Allow, adds one in steps and removes one, and keeps the rest of the text", async () => {
+	const on = await settings("owner");
+	const list = (name: string) => on.screen.getByRole("region", { name });
+	await on.screen.findByRole("region", { name: "Ask me" });
+	await on.loaded();
+	assert.ok(within(list("Ask me")).getByText("sudo *"));
+	assert.ok(within(list("Ask me")).getByText("pi__control__plugins__switch"));
+	assert.ok(within(list("Block")).getByText("No rules"));
+	const press = (name: string) => on.user.click(on.screen.getByRole("button", { name }));
+
+	await press("Add a rule");
+	assert.equal(on.screen.queryByRole("button", { name: "A command" }), null);
+	await press("Block");
+	await press("A command");
+	const add = on.screen.getByRole("button", { name: "Save this rule" }) as HTMLButtonElement;
+	assert.equal(add.disabled, true);
+	await on.user.type(on.screen.getByRole("textbox", { name: "Which command" }), "tool x");
+	assert.equal(add.disabled, true, "a command rule doesn't turn into a tool rule");
+	await on.user.clear(on.screen.getByRole("textbox", { name: "Which command" }));
+	await on.user.type(on.screen.getByRole("textbox", { name: "Which command" }), " git  push * ");
+	assert.ok(on.screen.getByText("Block: git push *"));
+	assert.ok(on.screen.getByText("In the text: deny git push *"));
+	assert.equal(saves(on).length, 0);
+	await on.user.click(add);
+	const added = `${DEFAULT_RULES}deny git push *\n`;
+	await waitFor(() => assert.ok(within(list("Block")).getByText("git push *")));
+	assert.deepEqual(saves(on), [[{ rules: added, was: DEFAULT_RULES }]]);
+
+	// The form closes once the rule is saved, and the lists move up.
+	await on.screen.findByRole("button", { name: "Add a rule" });
+	await on.loaded();
+	await press("Remove Ask me: sudo *");
+	await on.user.click(await on.screen.findByRole("button", { name: "Remove" }));
+	await waitFor(() => assert.equal(within(list("Ask me")).queryByText("sudo *"), null));
+	const removed = added.replace("ask sudo *\n", "");
+	assert.deepEqual(saves(on)[1], [{ rules: removed, was: added }]);
+
+	await press("Edit as text");
+	const field = (await on.screen.findByRole("textbox", { name: "Rules" })) as HTMLTextAreaElement;
+	assert.equal(field.value, removed);
+	await on.user.type(field, "x");
+	assert.equal((on.screen.getByRole("button", { name: "Add a rule" }) as HTMLButtonElement).disabled, true);
+	assert.equal((on.screen.getByRole("button", { name: "Remove Ask me: dd *" }) as HTMLButtonElement).disabled, true);
+	await press("Discard");
+	assert.equal(field.value, removed);
+	assert.equal((on.screen.getByRole("button", { name: "Add a rule" }) as HTMLButtonElement).disabled, false);
+	await on.setViewport({ width: 390, height: 844, phone: true });
+	assert.ok(document.documentElement.scrollWidth <= innerWidth, "fits a phone");
 });
 
 it("asks with the whole command and its rule, says what switching Guards off does, and takes a yes", async () => {

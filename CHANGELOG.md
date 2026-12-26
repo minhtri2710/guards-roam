@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The settings show the rules as three lists, Block, Ask me and Allow, where you add one in steps and remove one. The text stays
+  and is still all that is stored. A change made from rules somebody else changed since is refused.
 - The question and the README say what happens to a waiting command when Guards is switched off or removed: it runs.
 - The first rules also catch `rm -vrf`, `rm -fR`, `rm -dr`, `rm --recurs`, `git push -uf`, `-d`, `:branch`, `--mirror` and
   `--prune`, `npm -w a publish`, `bash -s -- a`, `bash -`, `dash`, `ksh`, `bash -x <(…)`, `source <(…)`. Rules you have

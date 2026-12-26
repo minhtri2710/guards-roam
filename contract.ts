@@ -1,5 +1,5 @@
 // The guards: one text of rules for the whole Pi, and the question a person answers before a command they name runs.
-import { admin, bool, method, obj, participant, Server, str, viewer } from "@earendil-works/pi-roam/v1";
+import { admin, bool, method, obj, opt, participant, Server, str, viewer } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { guardsPlugin } from "./plugin.ts";
 
@@ -7,11 +7,14 @@ export { messages } from "./messages.ts";
 
 export const RulesText = str({ max: 20_000 });
 
-/** Seeded in Pi, so nobody removes or moves it. `edit` is for people: no role gives it to an agent. */
+/**
+ * Seeded in Pi, so nobody removes or moves it. `edit` is for people: no role gives it to an agent. With `was`, the text a
+ * change started from, `setRules` refuses when somebody changed the rules since.
+ */
 export const RulesKind = guardsPlugin.thing("rules", {
 	version: 1,
 	state: { rules: str() },
-	methods: { setRules: method(obj({ rules: RulesText })) },
+	methods: { setRules: method(obj({ rules: RulesText, was: opt(str()) })) },
 	ticks: {
 		read: { label: messages.message("tickRead"), gives: ["rules"], atLeast: viewer },
 		edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "setRules"], atLeast: admin },

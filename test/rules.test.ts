@@ -1,7 +1,7 @@
 // What the rules catch in a command line and what they don't: quotes, chains, subshells, scripts.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_RULES, decideCommand, decideTool, parseRules } from "../src/rules.ts";
+import { DEFAULT_RULES, decideCommand, decideTool, parseRules, withoutLine, withRule } from "../src/rules.ts";
 
 const RULES = parseRules("ask rm -r*\nask git push *\ndeny shutdown *\nask bash");
 const verdict = (command: string, rules = RULES) => decideCommand(rules, command).verdict;
@@ -12,7 +12,7 @@ const all = (expected: string, commands: readonly string[], rules = RULES) => {
 describe("a rule", () => {
 	it("is a word and a pattern; other lines are named", () => {
 		const read = parseRules("# note\n\nallow ls  *\naks rm *\ndeny\notherwise deny\notherwise maybe");
-		assert.deepEqual(read.rules, [{ verdict: "allow", pattern: "ls *" }]);
+		assert.deepEqual(read.rules, [{ verdict: "allow", pattern: "ls *", line: 3 }]);
 		assert.equal(read.otherwise, "deny");
 		assert.deepEqual(read.problems, [4, 5, 7]);
 		assert.deepEqual(parseRules(DEFAULT_RULES).problems, []);
@@ -442,5 +442,21 @@ describe("the rules a Pi starts with", () => {
 			...['git -C "$DIR" status', 'git -c user.name="$A" commit', "git log --format='%h %s (%an)'", "git add a.sh"],
 		];
 		all("allow", everyday, start);
+	});
+});
+
+describe("one rule changed in the text", () => {
+	const text = "# mine\n\nask a\n  ask a  \notherwise deny\ndeny b";
+	it("is added at the end, on a line of its own", () => {
+		assert.equal(withRule(text, "allow c"), `${text}\nallow c\n`);
+		assert.equal(withRule("", "allow c"), "allow c\n");
+		assert.equal(withRule("# a\n", "allow c"), "# a\nallow c\n");
+	});
+	it("is removed by its line, and nothing else moves", () => {
+		assert.deepEqual(
+			parseRules(text).rules.map(({ line }) => line),
+			[3, 4, 6],
+		);
+		assert.equal(withoutLine(text, 4), "# mine\n\nask a\notherwise deny\ndeny b");
 	});
 });

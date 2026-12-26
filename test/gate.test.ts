@@ -106,10 +106,10 @@ const as = async <A>(who: PagePerson, act: (ctx: Call) => Promise<A>): Promise<A
 /** As the agents of `session`, over the wire as their worker. */
 const asAgents = <A>(session: SessionId, act: (ctx: Call) => Promise<A>): Promise<A> =>
 	t.host.root(act, context, { principal: { kind: "worker", session } });
-const setRules = (text: string) =>
+const setRules = (text: string, was?: string) =>
 	as(owner, async (ctx) => {
 		const held = await ctx.get(RulesKind.contract, { workspace: pi, thing: rules });
-		await withTicks(held, "edit")!.setRules({ rules: text }, ctx);
+		await withTicks(held, "edit")!.setRules({ rules: text, ...(was === undefined ? {} : { was }) }, ctx);
 	});
 
 /** A session in Home whose agent makes one call once asked; its first input is sent. */
@@ -184,6 +184,11 @@ it("starts with the default rules", async () => {
 	});
 	assert.equal(text, DEFAULT_RULES);
 	await setRules(RULES);
+});
+
+it("refuses a change made from rules that somebody changed since", async () => {
+	await assert.rejects(setRules("otherwise allow", DEFAULT_RULES), /changed since/);
+	await setRules(RULES, RULES);
 });
 
 it("runs what no rule names, and asks nobody", async () => {

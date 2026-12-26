@@ -26,14 +26,20 @@ export default defineFacet((host, self) => {
 			const rules = Rules.at(self, thing);
 			return {
 				rules: () => rules.value,
-				setRules: ({ rules: text }, ctx) => {
+				setRules: ({ rules: text, was }, ctx) => {
 					// A line that is no rule would guard nothing without anyone noticing.
 					const bad = parseRules(text).problems.join(", ");
 					if (bad !== "")
 						throw invalid("args", `guards: no rule in line ${bad}`, {
 							message: messages.message("badLines", bad),
 						});
-					return rules.update(() => text, ctx);
+					return rules.update((now) => {
+						if (was !== undefined && was !== now)
+							throw invalid("args", "guards: the rules changed since", {
+								message: messages.message("changedSince"),
+							});
+						return text;
+					}, ctx);
 				},
 			};
 		},

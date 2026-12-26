@@ -16,8 +16,14 @@ off, and no session works while it is broken.
 
 ## Use
 
-The rules are in Global Settings, under Guards: one text for the whole Pi. An Admin of Pi changes it; the next call is
-judged by the new text. A text with a line that is no rule is not saved.
+The rules are in Global Settings, under Guards, for the whole Pi. An Admin of Pi changes them; the next call is judged by
+the new ones. The page shows them as three lists: **Block**, **Ask me** and **Allow**. **Add a rule** asks what should happen,
+for a command or a tool, and which one, and shows the rule before you save it. **Remove** takes one away.
+
+**Edit as text** is the same rules as one text, and that text is all that is stored: the lists are read from it, a new rule
+becomes its last line, a removed one takes only its own line, so your notes and the order stay. A text with a line that is no
+rule is not saved, nor is a change made from rules somebody else changed since. Only the text changes `otherwise`. In it Block is
+`deny`, Ask me is `ask` and Allow is `allow`:
 
 ```text
 otherwise allow
