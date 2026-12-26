@@ -79,7 +79,8 @@ If it can't read the rules, nothing runs.
   already have, a shell alias (`alias g=git; g push -f`), a script named in a git setting (`-c core.hooksPath=…`): it sees
   that line, not what follows from it. Writing `rm -rf` into a script and running the script passes.
 - **The same thing in other words.** `rm $FLAGS x` hides the flags, `env $TOOL` the program, `mv x /tmp` is no `rm`.
-  A command's name behind an empty expansion, or put together in another rare way, can pass too.
+  A command's name behind an empty expansion, or put together in another rare way, can pass too. So do
+  `fd x --exec=rm -rf`, `source /dev/stdin <<< 'rm -rf x'`, `kubectl exec a -- rm -rf x` and `pnpm publish`.
 - **What the first rules don't name:** `git checkout .`, `git restore`, `git stash drop`, `git branch -D`, `rm a b`,
   `chmod -R`, `curl … | python3`, `curl -o a.sh …; sh a.sh`, `docker system prune`, `DROP TABLE`, `gh repo delete`,
   `terraform destroy`, reading `.env`. Add a line for what matters to you.

@@ -255,10 +255,14 @@ describe("caught", () => {
 		all("ask", ["git rebase -xsudo main", "coproc a { rm -rf x; }", "mise exec -- rm -rf x"], start);
 		all(
 			"ask",
-			[...other, "zsh --emulate sh"].map((shell) => `curl u | ${shell}`),
+			[...other, "zsh --emulate sh", "csh", "tcsh"].map((shell) => `curl u | ${shell}`),
 			start,
 		);
 		all("ask", ["fd x $(echo -x) rm -rf"], start);
+	});
+
+	it("in a coproc whose first argument is a brace, which may be a plain word", () => {
+		all("deny", ["coproc sh '{'", "coproc sh '{' a", "coproc a { sh b; }"], parseRules("deny sh *"));
 	});
 
 	it("as a question in a line too long to follow, soon", () => {

@@ -48,6 +48,8 @@ ask zsh
 ask dash
 ask ksh
 ask ash
+ask csh
+ask tcsh
 ask fish
 ask sh <()*
 ask bash <()*
@@ -137,35 +139,58 @@ const BEFORE_SUBCOMMAND: Readonly<Record<string, RegExp>> = {
 	npm: /^(?:-[wC]|--(?:workspace|prefix|registry|tag|otp|access|userconfig|cache|loglevel))$/,
 };
 
+/** A shell's options that take the next word; `--emulate` is zsh's, for others just an option. */
+const SHELL_TAKES = [/^(?:[-+]\w*[oO]|--rcfile|--init-file)$/, /^(?:[-+]\w*[oO]|--rcfile|--init-file|--emulate)$/];
+const STDIN = /^(?:-|\/+dev\/+(?:stdin|fd\/+0)|\/+proc\/+self\/+fd\/+0)$/;
+
 /** What a shell runs, without its options: its script and that one's arguments, nothing when it reads its commands. */
-function shellOperands(args: readonly string[]): readonly string[] {
+function shellOperands(args: readonly string[], takesNext: RegExp): readonly string[] {
 	let at = 0;
 	for (; /^[-+]./.test(args[at] ?? "") && args[at] !== "--"; at++) {
 		if (/^--(?:version|help)$/.test(args[at]!) || /^-\w*c/.test(args[at]!)) return args;
 		if (/^-\w*s/.test(args[at]!)) return [];
-		if (/^(?:[-+]\w*[oO]|--rcfile|--init-file|--emulate)$/.test(args[at]!)) at++;
+		if (takesNext.test(args[at]!)) at++;
 	}
 	if (args[at] === "-" || args[at] === "--") at++;
-	return /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/.test((args[at] ?? "").replace(/\/+/g, "/"))
-		? []
-		: args.slice(at);
+	return args.slice(at);
 }
 
-/** The same call in other words, for `ask` and `deny`: no options before a subcommand, `-rf` as `-r -f`. */
+/** `args` with `-rf` as `-r -f`; with `values`, also `-xf=a` as `-x -f=a`. */
+const flagsApart = (args: readonly string[], values: boolean) =>
+	args.flatMap((arg) => {
+		if (arg.length < 3 || !arg.startsWith("-")) return [arg];
+		const [, flags = "", value = ""] = /^-([A-Za-z]{2,})([\s\S]*)$/.exec(arg) ?? [];
+		if (flags === "" || (value !== "" && !values)) return [arg];
+		return [...flags].map((flag, at) => `-${flag}${at + 1 === flags.length ? value : ""}`);
+	});
+
+/**
+ * The same call in other words, for `ask` and `deny`: no options before a subcommand, `-rf` as `-r -f`. Where a call
+ * can be read in several ways, each of them: a new reading stands beside the others, never in the place of one.
+ */
 function otherWords(program: string, args: readonly string[]): string[] {
-	let rest = SHELLS.test(program) ? shellOperands(args) : args;
+	const readings: (readonly string[])[] = [args];
+	if (SHELLS.test(program))
+		for (const takesNext of SHELL_TAKES) {
+			const operands = shellOperands(args, takesNext);
+			readings.push(operands);
+			if (STDIN.test(operands[0] ?? "")) readings.push([]);
+		}
 	const takesNext = Object.hasOwn(BEFORE_SUBCOMMAND, program) ? BEFORE_SUBCOMMAND[program] : undefined;
 	if (takesNext !== undefined) {
 		let at = 0;
 		while (args[at]?.startsWith("-")) at += takesNext.test(args[at]!) ? 2 : 1;
-		rest = args.slice(at);
+		readings.push(args.slice(at));
 	}
-	const apart = rest.flatMap((arg) => {
-		if (arg.length < 3 || !arg.startsWith("-")) return [arg];
-		const [, flags = "", value = ""] = /^-([A-Za-z]{2,})([\s\S]*)$/.exec(arg) ?? [];
-		return flags === "" ? [arg] : [...flags].map((flag, at) => `-${flag}${at + 1 === flags.length ? value : ""}`);
-	});
-	return [rest, apart].map((words) => [program, ...words].join(" "));
+	// Each reading is the call's end, so its length names it: most are the same, and a long line has thousands of calls.
+	const texts = readings
+		.filter((words, index) => readings.findIndex(({ length }) => length === words.length) === index)
+		.flatMap((words) =>
+			words.some((arg) => /^-[A-Za-z]{2}/.test(arg))
+				? [words, flagsApart(words, false), flagsApart(words, true)]
+				: [words],
+		);
+	return texts.map((words) => [program, ...words].join(" "));
 }
 
 /** Variables that name a command git or a pager runs, and those that give git other settings or programs. */
@@ -222,7 +247,6 @@ function plain(words: readonly string[]): readonly string[] {
 	if (start < 0) return [];
 	const rest = words.slice(start);
 	if (/^(?:for|select|case)$/.test(rest[0]!)) return [];
-	if (words[start - 1] === "coproc" && rest[1] === "{") return plain(rest.slice(2));
 	return rest[0] === "function" ? plain(rest.slice(2)) : rest;
 }
 
@@ -253,6 +277,9 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 				if (SETS_GIT.test(word)) unclear("other settings for git");
 				for (const text of textsIn(RUN_BY_GIT.exec(word)?.[1] ?? "")) run(text, true);
 			}
+		// `coproc a { b; }` runs b, and `coproc a '{' b` runs a: the words don't tell, so both are judged.
+		const coproc = isGuess ? -1 : words.indexOf("coproc");
+		if (coproc >= 0 && words[coproc + 2] === "{") judge({ words: words.slice(coproc + 2), input }, true);
 		const [name = "", ...args] = isGuess ? words : plain(words);
 		if (name === "") return;
 		const program = name.slice(name.lastIndexOf("/") + 1).toLowerCase();

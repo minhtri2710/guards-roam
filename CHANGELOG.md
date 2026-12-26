@@ -14,7 +14,7 @@
   program that runs others (`submodule foreach`, `bisect run`, `rebase -x`, settings, `GIT_…` variables). `git $X …` and an
   alias given with `-c` are asked about. So are more harmless lines; the README lists them.
 - More programs that run others: `npx`, `npm exec`, `uv run`, `docker exec`, `flock`, `mise` and the like. Also `sh -- -`, `ash`,
-  `fish` and `bash /dev/fd/0` behind a pipe.
+  `fish`, `csh`, `tcsh` and `bash /dev/fd/0` behind a pipe.
 - A line too long to follow is asked about soon, instead of read for many seconds.
 - A rule that turns to deny while a call waits takes its question back.
 

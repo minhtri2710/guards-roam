@@ -48,6 +48,8 @@ ask tool pi__control__plugins__apply
 
 /** 40ab498 asked about each with its first rules. */
 const ASKED = [
+	"coproc rm '{' -rf x",
+	'coproc rm "{" -rf x',
 	"git $OPTS push --force",
 	"git $OPTS reset --hard",
 	"git $OPTS clean -fdx",
@@ -187,6 +189,16 @@ it("keeps the stricter of what the two earlier versions decided under other rule
 		["git -c a=b push -f", "deny"],
 	] as const)
 		assert.equal(decideCommand(rules, line).verdict, verdict, line);
+});
+
+it("keeps each way an earlier version read a call beside the newer ones", () => {
+	for (const [rule, line] of [
+		["csh -v -x*", "csh -vx"],
+		["bash sh*", "bash --emulate sh"],
+		["zsh /dev/fd/0*", "zsh -x /dev/fd/0"],
+		["tar -v -x -ab=c", "tar -vx -ab=c"],
+	])
+		assert.equal(decideCommand(parseRules(`deny ${rule}`), line!).verdict, "deny", line);
 });
 
 it("asks about the forms of pi-guards' own tests that the first rules cover", () => {
