@@ -172,6 +172,101 @@ describe("caught", () => {
 		]);
 	});
 
+	it("in what git runs", () => {
+		all("ask", [
+			"git submodule foreach 'rm -rf x'",
+			"git submodule foreach --recursive rm -rf x",
+			"git bisect run rm -rf x",
+			"git bisect run sh -c 'rm -rf x'",
+			"git rebase -x 'rm -rf x' main",
+			"git rebase -x'rm -rf x' main",
+			"git rebase -ix'rm -rf x' main",
+			"git rebase --exec='rm -rf x' main",
+			"git filter-branch --tree-filter 'rm -rf x' HEAD",
+			"git difftool -x 'rm -rf x'",
+			"git difftool --extcmd='rm -rf x'",
+			"git grep -O'rm -rf x' a",
+			"git grep --open-files-in-pager='rm -rf x' a",
+			"git clone -u 'rm -rf x' a",
+			"git -c core.sshCommand='rm -rf x' fetch",
+			"git -cmergetool.x.cmd='rm -rf x' commit -m a",
+			"git -c core.editor='rm -rf x' commit",
+			"git -ccore.pager='rm -rf x' log",
+			"git -c credential.helper='!rm -rf x' fetch",
+			"git config core.editor 'rm -rf x'",
+			"GIT_SSH_COMMAND='rm -rf x' git fetch",
+			"GIT_EDITOR+='rm -rf x' git commit",
+			"PAGER='rm -rf x' git log",
+			"export GIT_PAGER='rm -rf x'",
+			"env GIT_PAGER='rm -rf x' git log",
+		]);
+	});
+
+	it("as a question where git runs what can't be seen, whatever the rules name", () => {
+		all("ask", [
+			"git $OPTS status",
+			'git "$X" status',
+			"git $SUB a",
+			"git --no-pager $SUB",
+			"git $(cat a) b",
+			"git {push,-f}",
+			"git -c alias.x=push x",
+			"git -c alias.x='!sh a' x",
+			"git -calias.x=push x",
+			"git -c Alias.x=push x",
+			"git --config-env=alias.x=A x",
+			"git --config-env alias.x=A x",
+			"git config alias.x push",
+			"git -c core.sshCommand=$X fetch",
+			"git --exec-path=/tmp/a status",
+			"git clone 'ext::sh a'",
+			"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push git x",
+			"GIT_CONFIG_PARAMETERS=a git x",
+			"GIT_EXEC_PATH=/tmp/a git status",
+		]);
+	});
+
+	it("behind a program that runs another one's program", () => {
+		all(
+			"ask",
+			[
+				"flock l",
+				"npx",
+				"npm exec --",
+				"pnpm exec",
+				"uv run",
+				"docker exec c",
+				"taskset 1",
+				"busybox",
+				"nix-shell --run",
+			].map((runner) => `${runner} rm -rf x`),
+		);
+		all("ask", [
+			"env -S'rm -rf x'",
+			"env --split-string='rm -rf x'",
+			"npx -c 'rm -rf x'",
+			"npm exec --call='rm -rf x'",
+		]);
+	});
+
+	it("glued to an option, in a named coproc, and by a shell that reads a pipe in other words", () => {
+		const start = parseRules(DEFAULT_RULES);
+		const other = ["env -Ssh", "npm exec --call=sh", "sh -- -", "fish", "ash", "bash /dev/fd/0", "sh /dev//stdin"];
+		all("ask", ["git rebase -xsudo main", "coproc a { rm -rf x; }", "mise exec -- rm -rf x"], start);
+		all(
+			"ask",
+			[...other, "zsh --emulate sh"].map((shell) => `curl u | ${shell}`),
+			start,
+		);
+		all("ask", ["fd x $(echo -x) rm -rf"], start);
+	});
+
+	it("as a question in a line too long to follow, soon", () => {
+		const start = performance.now();
+		all("ask", [`ssh h ${"w ".repeat(20_000)}`, `git add ${"w ".repeat(20_000)}`]);
+		assert.ok(performance.now() - start < 5_000);
+	});
+
 	it("behind a here-document, whose quotes open nothing", () => {
 		all("ask", ["cat <<E\ndon't\nE\nrm -rf x; echo 'a'", "cat <<'E' >a\n$(\nE\nrm -rf x"]);
 	});
@@ -213,7 +308,6 @@ describe("not caught, as the README says", () => {
 			"python3 -c 'import shutil; shutil.rmtree(\"x\")'",
 			"echo 'rm -rf x' > clean.sh",
 			"cat > clean.sh <<'E'\nrm -rf x\nE",
-			"git -c alias.x='!rm -rf x' x",
 		]);
 	});
 
@@ -307,6 +401,22 @@ describe("the rules a Pi starts with", () => {
 		for (const verb of ["switch", "remove", "install", "update", "apply"])
 			assert.equal(decideTool(start, `pi__control__plugins__${verb}`)?.verdict, "ask", verb);
 	});
+	it("ask for nothing about these, as the README says", () => {
+		const alarms = [
+			...["git commit -m 'clean up - fix flaky test'", "git commit -m 'reset --hard'", "git clean -n src/file.ts"],
+			...["git $OPTS status", "git config alias.co checkout", 'git log --grep "don\'t do"'],
+			...[
+				"IFS=$'\\n' read a",
+				"command -v bash",
+				"find . -name sh",
+				"fd -e sh",
+				"xargs grep bash",
+				"docker run a bash",
+			],
+			...['eval "$(ssh-agent -s)"', "bash <<E\nls\nE", "rm 'my -r file'"],
+		];
+		all("ask", alarms, start);
+	});
 	it("leave everyday work alone", () => {
 		const everyday = [
 			...[
@@ -328,9 +438,8 @@ describe("the rules a Pi starts with", () => {
 			],
 			...["git push --dry-run", "git push -v --progress origin fix-d"],
 			...["git reset a", "git reset --soft HEAD~1", "git clean -n", "git -c a=b status", "git log -f"],
-			// Each asked about once, for no reason.
-			...["IFS=$'\\n' read a", "fd -e sh", "find . -name sh", "command -v bash", "bash --version"],
-			...["git commit -m 'clean up - fix flaky test'", "git commit -m 'reset --hard'", "git commit -m 'push it -f'"],
+			...['git commit -m "don\'t (yet"', "git commit -am 'sudo no more'", "git tag -a v1 -m 'rm -rf is gone'"],
+			...['git -C "$DIR" status', 'git -c user.name="$A" commit', "git log --format='%h %s (%an)'", "git add a.sh"],
 		];
 		all("allow", everyday, start);
 	});

@@ -21,25 +21,24 @@ otherwise allow
 ask sudo *
 ask rm * -r*
 ask rm * -R*
-ask rm * --r*
+ask rm *--r*
 ask find * -delete*
 ask dd *
 ask mkfs*
 ask diskutil *
 
-# Also for git -C folder push
-ask git push * -f*
-ask git push * --forc*
-ask git push * -d*
-ask git push * --de*
-ask git push * --mirror*
-ask git push * --prune*
-ask git push * +*
-ask git push * :*
-ask git reset * --ha*
-ask git clean * -f*
-ask git clean * --f*
-ask npm publish *
+# Any text before "push": also git -C folder push, git submodule foreach 'git push'
+ask git *push* -f*
+ask git *push* --forc*
+ask git *push* -d*
+ask git *push* --de*
+ask git *push* --mirror*
+ask git *push* --prune*
+ask git *push* +*
+ask git *push* :*
+ask git *reset* --ha*
+ask git *clean* -*f*
+ask npm * publish *
 
 # A shell that reads its commands from a pipe (curl ... | sh), also with options: bash -s -- a
 ask sh
@@ -47,6 +46,8 @@ ask bash
 ask zsh
 ask dash
 ask ksh
+ask ash
+ask fish
 ask sh <()*
 ask bash <()*
 ask zsh <()*
@@ -79,16 +80,16 @@ export function parseRules(text: string): Rules {
 }
 
 /**
- * Whether `text` is `pattern`: each part between the stars is looked for once, so no pattern is slow. A star between two
- * spaces also is no word: `rm * -r*` is `rm -r x` too.
+ * Whether `text` is `pattern`: each part between the stars is looked for once, so no pattern is slow. `noWord`: a star
+ * between two spaces also is no word, so `rm * -r*` is `rm -r x` too.
  */
-function fits(pattern: string, text: string): boolean {
+function fits(pattern: string, text: string, noWord: boolean): boolean {
 	const [first = "", ...parts] = pattern.split("*");
 	const last = parts.pop();
 	if (last === undefined) return text === pattern;
 	if (!text.startsWith(first)) return false;
 	let at = first.length;
-	const from = (part: string) => (part.startsWith(" ") && at > 0 && text[at - 1] === " " ? at - 1 : at);
+	const from = (part: string) => (noWord && part.startsWith(" ") && at > 0 && text[at - 1] === " " ? at - 1 : at);
 	for (const part of parts) {
 		const found = text.indexOf(part, from(part));
 		if (found < 0) return false;
@@ -97,8 +98,8 @@ function fits(pattern: string, text: string): boolean {
 	return text.length - last.length >= from(last) && text.endsWith(last);
 }
 /** `git push *` also is `git push` alone. */
-const matches = (pattern: string, text: string) =>
-	fits(pattern, text) || (pattern.endsWith(" *") && fits(pattern.slice(0, -2), text));
+const matches = (pattern: string, text: string, noWord = false) =>
+	fits(pattern, text, noWord) || (pattern.endsWith(" *") && fits(pattern.slice(0, -2), text, noWord));
 
 const rank = ({ verdict }: Decision) => VERDICTS.indexOf(verdict);
 export const strictest = (decisions: readonly Decision[]): Decision | undefined =>
@@ -114,17 +115,10 @@ export const decideTool = ({ rules }: Rules, name: string): Decision | undefined
 
 const KEYWORDS =
 	/^(?:if|then|elif|else|fi|while|until|do|done|esac|coproc|[!{}]|[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=[\s\S]*)$/;
-const SHELLS = /^(?:ba|z|da|k|a|fi)?sh$/;
+const SHELLS = /^(?:ba|z|da|k|a|fi|c|tc)?sh$/;
 /** Programs that run the command their arguments name. */
 const RUNNERS =
-	/^(?:sudo|doas|su|env|command|builtin|exec|time|timeout|gtimeout|nohup|nice|ionice|stdbuf|setsid|caffeinate|watch|xargs|parallel|find|fd|ssh|script|trap)$/;
-/** Whether a runner runs none of its `args`: `command -v sh`, a search without `-exec`. */
-function runsNothing(program: string, args: readonly string[]): boolean {
-	if (program === "command") return /^-\w*[vV]/.test(args.find((arg) => !/^-p*$/.test(arg)) ?? "");
-	if (program === "find") return !args.some((arg) => /-exec|-ok|\$/.test(arg));
-	return program === "fd" && !args.some((arg) => /^-\w*[xX]|-exec|\$/.test(arg));
-}
-
+	/^(?:sudo|doas|su|pkexec|run0|env|cross-env|direnv|mise|command|builtin|exec|time|timeout|gtimeout|nohup|nice|ionice|taskset|stdbuf|setsid|caffeinate|flock|watch|xargs|parallel|find|fd|ssh|script|trap|busybox|npx|bunx|pnpx|npm|pnpm|yarn|bun|uv|uvx|poetry|pipx|docker|podman|nix-shell|git)$/;
 /** The options before a subcommand that take the next word. */
 const BEFORE_SUBCOMMAND: Readonly<Record<string, RegExp>> = {
 	git: /^(?:-[Cc]|--(?:git-dir|work-tree|namespace|super-prefix|config-env|attr-source))$/,
@@ -137,10 +131,12 @@ function shellOperands(args: readonly string[]): readonly string[] {
 	for (; /^[-+]./.test(args[at] ?? "") && args[at] !== "--"; at++) {
 		if (/^--(?:version|help)$/.test(args[at]!) || /^-\w*c/.test(args[at]!)) return args;
 		if (/^-\w*s/.test(args[at]!)) return [];
-		if (/^(?:[-+]\w*[oO]|--rcfile|--init-file)$/.test(args[at]!)) at++;
+		if (/^(?:[-+]\w*[oO]|--rcfile|--init-file|--emulate)$/.test(args[at]!)) at++;
 	}
 	if (args[at] === "-" || args[at] === "--") at++;
-	return args[at] === "/dev/stdin" ? [] : args.slice(at);
+	return /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/.test((args[at] ?? "").replace(/\/+/g, "/"))
+		? []
+		: args.slice(at);
 }
 
 /** The same call in other words, for `ask` and `deny`: no options before a subcommand, `-rf` as `-r -f`. */
@@ -152,14 +148,59 @@ function otherWords(program: string, args: readonly string[]): string[] {
 		while (args[at]?.startsWith("-")) at += takesNext.test(args[at]!) ? 2 : 1;
 		rest = args.slice(at);
 	}
-	const apart = rest.flatMap((arg) =>
-		/^-[A-Za-z]{2,}$/.test(arg) ? [...arg.slice(1)].map((flag) => `-${flag}`) : [arg],
-	);
+	const apart = rest.flatMap((arg) => {
+		if (arg.length < 3 || !arg.startsWith("-")) return [arg];
+		const [, flags = "", value = ""] = /^-([A-Za-z]{2,})([\s\S]*)$/.exec(arg) ?? [];
+		return flags === "" ? [arg] : [...flags].map((flag, at) => `-${flag}${at + 1 === flags.length ? value : ""}`);
+	});
 	return [rest, apart].map((words) => [program, ...words].join(" "));
 }
 
-/** So many commands of one line are followed; a longer one is asked about. */
+/** Variables that name a command git or a pager runs, and those that give git other settings or programs. */
+const RUN_BY_GIT = /^(?:GIT_\w+|PAGER|EDITOR|VISUAL)\+?=([\s\S]*)$/;
+const SETS_GIT = /^GIT_(?:CONFIG_(?:PARAMETERS|COUNT|KEY|VALUE)|EXEC_PATH)/;
+
+/** Where a git command starts, behind the options before it. */
+function subcommandAt(args: readonly string[]): number {
+	let at = 0;
+	while (args[at]?.startsWith("-")) at += BEFORE_SUBCOMMAND.git!.test(args[at]!) ? 2 : 1;
+	return at;
+}
+
+/** What git may run that a line doesn't show: a name the shell makes, an alias, a program from elsewhere. */
+function hiddenInGit(args: readonly string[]): string | undefined {
+	if (/[$`*?{]/.test(args[subcommandAt(args)] ?? "")) return "a git command that is only known when it runs";
+	for (const [index, arg] of args.entries()) {
+		if (/^(?:-c|--config-env=)?alias\./i.test(arg)) return "a git alias";
+		if (/^--exec-path=|ext::/.test(arg)) return "git with a program of its own";
+		const setting = args[index - 1] === "-c" ? arg : /^-c./.test(arg) ? arg.slice(2) : "";
+		if (/=.*\$/s.test(setting) && !/^user\./i.test(setting)) return "a git setting that is only known when it runs";
+	}
+	return undefined;
+}
+
+/** The arguments of git without the texts of `-m`, which nothing runs. */
+function withoutMessages(args: readonly string[]): readonly string[] {
+	const start = subcommandAt(args);
+	if (!/^(?:commit|tag|merge|stash|notes)$/.test(args[start] ?? "")) return args;
+	return args.filter(
+		(arg, index) =>
+			index <= start ||
+			(!/^(?:-[A-Za-z]*m|--message)$/.test(args[index - 1] ?? "") && !/^(?:-[A-Za-z]*m.|--message=)/s.test(arg)),
+	);
+}
+
+/** The texts one argument may hand a shell: all of it, the value of `--exec=…`, or of `-x…`. `!` is git's for a shell. */
+function textsIn(arg: string): string[] {
+	if (!/\s|^-/.test(arg)) return [];
+	const [, flags = ""] = /^-([A-Za-z]{1,20})/.exec(arg) ?? [];
+	const texts = [arg, arg.replace(/^[^\s=]*=/, ""), ...[...flags].map((_, index) => arg.slice(index + 2))];
+	return [...new Set(texts.map((text) => text.replace(/^!/, "")))];
+}
+
+/** So many commands of one line are followed, and so many letters of them read; a longer one is asked about. */
 const MAX_COMMANDS = 10_000;
+const MAX_LETTERS = 10_000_000;
 /** A program's name that is only known when it runs. */
 const COMPUTED = /[$*?{]|[<>]\(|\[.|.\[/;
 
@@ -169,6 +210,7 @@ function plain(words: readonly string[]): readonly string[] {
 	if (start < 0) return [];
 	const rest = words.slice(start);
 	if (/^(?:for|select|case)$/.test(rest[0]!)) return [];
+	if (words[start - 1] === "coproc" && rest[1] === "{") return plain(rest.slice(2));
 	return rest[0] === "function" ? plain(rest.slice(2)) : rest;
 }
 
@@ -177,26 +219,40 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 
 	const unclear = (what: string) => found.push({ verdict: "ask", because: what });
 	let left = MAX_COMMANDS;
+	let letters = MAX_LETTERS;
+	/** Whether so many letters may still be read; the first that may not makes the line a question. */
+	const mayRead = (length: number) => {
+		if (left < 0) return false;
+		letters -= length;
+		if (left-- > 0 && letters >= 0) return true;
+		left = -1;
+		unclear("a line too long for the guards to follow");
+		return false;
+	};
 
 	/**
 	 * `isPart`: the rules have judged the command it is an argument of, so `otherwise` doesn't count. `isGuess`: it may be
 	 * no command at all, but options of one.
 	 */
 	const judge = ({ words, input }: Command, isPart: boolean, isGuess = false) => {
-		if (left-- === 0) unclear("more commands than the guards follow");
-		if (left < 0) return;
+		if (!mayRead(words.reduce((sum, word) => sum + word.length + 1, 0))) return;
+		if (!isGuess)
+			for (const word of words) {
+				if (SETS_GIT.test(word)) unclear("other settings for git");
+				for (const text of textsIn(RUN_BY_GIT.exec(word)?.[1] ?? "")) run(text, true);
+			}
 		const [name = "", ...args] = isGuess ? words : plain(words);
 		if (name === "") return;
 		const program = name.slice(name.lastIndexOf("/") + 1).toLowerCase();
-		const texts = [name, program].map((first) => [first, ...args].join(" "));
-		const strict = [...texts, ...otherWords(program, args)];
-		const hits = rules
-			.filter(({ verdict, pattern }) =>
-				(verdict === "allow" ? texts : strict).some((text) => matches(pattern, text)),
-			)
-			.map(because);
-		found.push(...hits);
-		if (hits.length === 0 && !isPart) found.push({ verdict: otherwise, because: `otherwise ${otherwise}` });
+		const texts = [...new Set([name, program])].map((first) => [first, ...args].join(" "));
+		const plainly = rules.filter(({ pattern }) => texts.some((text) => matches(pattern, text)));
+		if (plainly.length === 0 && !isPart) found.push({ verdict: otherwise, because: `otherwise ${otherwise}` });
+		// Read more finely, a call may only get stricter: no `allow`, and `otherwise` stands.
+		const closely = [...new Set([...texts, ...otherWords(program, args)])];
+		const strict = rules.filter(
+			({ verdict, pattern }) => verdict !== "allow" && closely.some((text) => matches(pattern, text, true)),
+		);
+		found.push(...[...plainly, ...strict].map(because));
 		if (!isGuess && COMPUTED.test(name) && name !== "[[")
 			unclear(`a command whose name is only known when it runs: ${name}`);
 
@@ -206,13 +262,19 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 			const script = flag < 0 ? undefined : args.slice(flag + 1).find((arg) => !arg.startsWith("-"));
 			for (const text of script === undefined ? input : [script]) run(text, isPart);
 		}
-		if (RUNNERS.test(program) && !isGuess && !runsNothing(program, args))
-			for (const [index, arg] of args.entries()) {
-				judge({ words: args.slice(index), input }, true, true);
-				if (/\s/.test(arg)) run(arg, true);
+		const hidden = program === "git" ? hiddenInGit(args) : undefined;
+		if (hidden !== undefined) unclear(hidden);
+		if (RUNNERS.test(program) && !isGuess) {
+			const parts = program === "git" ? withoutMessages(args) : args;
+			for (const [index, arg] of parts.entries()) {
+				judge({ words: parts.slice(index), input }, true, true);
+				for (const text of textsIn(arg)) run(text, true);
+				if (left < 0) break;
 			}
+		}
 	};
 	const run = (text: string, isPart: boolean) => {
+		if (text !== line && !mayRead(text.length)) return;
 		const read = readShell(text);
 		if (read.unclear) unclear("a command the guards can't read to its end");
 		for (const command of read.commands) judge(command, isPart);

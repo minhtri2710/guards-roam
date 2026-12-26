@@ -26,17 +26,18 @@ deny git push * --force*
 ask tool pi__control__plugins__switch
 ```
 
-- `allow`, `ask` or `deny`, then a command. `*` is any text. With a space before it and a space or the end behind it, it is also
-  no text: `git push *` is `git push` too, `rm * -r*` is `rm -r x` too.
+- `allow`, `ask` or `deny`, then a command. `*` is any text. A ` *` at the end is also no text: `git push *` is
+  `git push` too. For `ask` and `deny` so is one between two spaces: `rm * -r*` is `rm -r x` too.
 - The strictest rule that matches wins: deny, then ask, then allow. The order of the lines doesn't matter.
 - `ask` and `deny` also match the same call in other words: `rm -vrf x` as `rm -v -r -f x`, `git -C a push` as
   `git push` (and `npm -w a publish`), `bash -x a.sh` as `bash a.sh`, and a shell that reads its commands from a pipe,
-  such as `bash -s -- a`, as `bash`. An `allow` matches only the words as they stand.
+  such as `bash -s -- a`, as `bash`. An `allow` matches only the words as they stand, and
+  a match in other words never makes a call freer than `otherwise` does.
 - `otherwise` is for a command no rule matches; `allow` without the line.
 - `tool` and a name is a tool, whatever its arguments: also one of an MCP server. `otherwise` is not for tools.
 - Write a command without quotes: `rm '-rf' x` is matched as `rm -rf x`.
 
-It starts with rules that ask before `sudo`, `rm -r`, `find -delete`, `dd`, a push that forces or deletes,
+**It rather asks too often than misses one.** It starts with rules that ask before `sudo`, `rm -r`, `find -delete`, `dd`, a push that forces or deletes,
 `git reset --hard`, `git clean -f`, `npm publish`, `curl … | sh`, `bash <(curl …)` and a few more, and before an agent installs, removes, updates, applies or switches a
 plugin. Everything else runs.
 
@@ -56,17 +57,26 @@ does and judges each command in it:
 - in a chain, a loop, a function, a subshell, `$(…)`, backticks, `<(…)`;
 - in quotes, with a path before it (`/bin/rm`), after `A=1`;
 - in the text given to a shell: `sh -c '…'`, `eval`, `sh <<E`;
-- behind `sudo`, `env`, `xargs`, `find -exec`, `timeout`, `ssh` and the like.
+- behind `sudo`, `env`, `xargs`, `find -exec`, `timeout`, `ssh`, `npx`, `npm exec`, `uv run`, `docker exec` and the like;
+- in what git runs: `git submodule foreach '…'`, `git bisect run …`, `git rebase -x '…'` and `--exec`, `git filter-branch`,
+  `git difftool -x`, `git grep -O…`, settings given with `-c` or `git config` (`-c core.sshCommand='…'`), and variables
+  such as `GIT_SSH_COMMAND` and `GIT_PAGER`.
 
 A line it can't read to its end, or a command whose name is only known when it runs (`$TOOL -rf x`), is asked about.
+So is a git command that is only known when it runs (`git $OPTS push`), a git alias given with `-c` or `git config`,
+`--exec-path=…`, an `ext::` address, `GIT_CONFIG_…` variables, and a line too long to follow, also one a rule would deny.
 If it can't read the rules, nothing runs.
 
 ## What it can't stop
 
-- **What a program does.** `sh clean.sh`, `npm run clean`, `make`, `python3 -c …`, a git alias or a shell alias: it sees
+- **What a program does.** `sh clean.sh`, `npm run clean`, `make`, `python3 -c …`, a git alias or hook you
+  already have, a shell alias (`alias g=git; g push -f`), a script named in a git setting (`-c core.hooksPath=…`): it sees
   that line, not what follows from it. Writing `rm -rf` into a script and running the script passes.
 - **The same thing in other words.** `rm $FLAGS x` hides the flags, `env $TOOL` the program, `mv x /tmp` is no `rm`.
   A command's name behind an empty expansion, or put together in another rare way, can pass too.
+- **What the first rules don't name:** `git checkout .`, `git restore`, `git stash drop`, `git branch -D`, `rm a b`,
+  `chmod -R`, `curl … | python3`, `curl -o a.sh …; sh a.sh`, `docker system prune`, `DROP TABLE`, `gh repo delete`,
+  `terraform destroy`, reading `.env`. Add a line for what matters to you.
 - **Redirections.** `echo a > /etc/hosts` is `echo a` to a rule.
 - **Files changed without a command:** the `write` and `edit` tools, unless a rule names the whole tool.
 - **Other tools:** what an MCP server or a plugin does by itself, unless a rule names the tool.
@@ -81,11 +91,19 @@ An agent you don't trust belongs in a sandbox or on another machine, without you
 
 ## What it asks about for nothing
 
-It matches words, so with the first rules it also asks about:
+It matches words and, if in doubt, asks. So with the first rules it also asks about:
 
-- the name of a shell among the words of `sudo`, `env`, `xargs`, `ssh` and the like: `xargs grep bash`;
-- `eval "$(ssh-agent -s)"`, `bash <<E` with any text, and `$'\x41'`;
-- a file name with an option in it: `rm 'my -r file'`.
+- a text or a name with the words of a rule: `git commit -m 'clean up - fix'`, `git commit -m 'push it -f'`,
+  `git log push-fix --decorate`, `git grep 'sudo a'`, `rm 'my -r file'`, `npm run publish`, `npm test -- --grep publish`;
+- harmless forms of a command: `git clean -n src/file.ts`, `git push --force-if-includes`, `npm publish --dry-run`,
+  `git rm -r a`, `git $OPTS status`, `git config alias.co checkout`;
+- the name of a shell among the words of a program that runs others: `xargs grep bash`, `command -v bash`,
+  `find . -name sh`, `fd -e sh`, `docker exec -it web bash`;
+- what it can't read: `eval "$(ssh-agent -s)"`, `$EDITOR a`, `IFS=$'\n' read a`, `x=$((1 << 3))`, `files=(*.ts)`, some `case` and
+  `[[ $x =~ ^(a|b)$ ]]` lines, a quote that isn't closed, `bash <<E` with any text.
+
+Delete or narrow the line that asks too often for you. What it can't read is always asked about, unless no line asks or
+denies.
 
 ## Different from pi-guards
 

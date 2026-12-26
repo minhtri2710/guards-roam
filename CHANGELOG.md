@@ -7,9 +7,13 @@
   `--prune`, `npm -w a publish`, `bash -s -- a`, `bash -`, `dash`, `ksh`, `bash -x <(…)`, `source <(…)`. Rules you have
   saved stay as they are.
 - `ask` and `deny` match a call also with its short flags apart, without the options before a subcommand of `git` and
-  `npm`, and without a shell's options. A `*` between two spaces is also no text.
-- No more questions about `IFS=$'\n' read a`, `fd -e sh`, `find . -name sh`, `command -v bash`, or a commit message such
-  as `clean up - fix`.
+  `npm`, and without a shell's options. For them a `*` between two spaces is also no text.
+- Rather ask too often than miss: `push`, `reset` and `clean` are found anywhere behind `git`, and `git` is read as a
+  program that runs others (`submodule foreach`, `bisect run`, `rebase -x`, settings, `GIT_…` variables). `git $X …` and an
+  alias given with `-c` are asked about. So are more harmless lines; the README lists them.
+- More programs that run others: `npx`, `npm exec`, `uv run`, `docker exec`, `flock`, `mise` and the like. Also `sh -- -`, `ash`,
+  `fish` and `bash /dev/fd/0` behind a pipe.
+- A line too long to follow is asked about soon, instead of read for many seconds.
 - A rule that turns to deny while a call waits takes its question back.
 
 ## [0.1.0]

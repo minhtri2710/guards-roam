@@ -7,7 +7,7 @@ export type Read = { readonly commands: readonly Command[]; readonly unclear: bo
 
 type HereDocument = { readonly command: Command; readonly end: string; readonly tabs: boolean; readonly raw: boolean };
 
-/** What `$'\n'` and the like stand for. */
+/** What `$'\n'` and the like stand for. The others (`$'\x72'`) can spell anything, so a text with one is unclear. */
 const ESCAPES: Readonly<Record<string, string>> = { n: "\n", t: "\t", r: "\r", "\\": "\\", "'": "'", '"': '"' };
 
 /** Reads `text` as a script, or as the `body` of a here-document, where only substitutions run. */
@@ -84,6 +84,9 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 	const script = (nested: boolean, sums = false): void => {
 		let command: Command = { words: [], input: [] };
 		let word: string | undefined;
+		/** The command's words and the current one with the escapes of `$'…'` as written. */
+		let written: string[] = [];
+		let raw = "";
 		let isQuoted = false;
 		/** What the next word is, when it is none of the command's. */
 		let next: "target" | "string" | "document" | "tabbed document" | undefined;
@@ -91,11 +94,14 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 
 		const endWord = () => {
 			if (word === undefined) return;
-			if (next === undefined) command.words.push(word);
-			else if (next === "string") command.input.push(word);
+			if (next === undefined) {
+				command.words.push(word);
+				written.push(raw);
+			} else if (next === "string") command.input.push(...new Set([word, raw]));
 			else if (next !== "target")
 				documents.push({ command, end: word, tabs: next === "tabbed document", raw: isQuoted });
 			word = next = undefined;
+			raw = "";
 			isQuoted = false;
 		};
 		const endCommand = () => {
@@ -104,10 +110,14 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 			if (nested && command.words.includes("case")) unclear = true;
 			if (command.words.length > 0 || command.input.length > 0 || documents.some((one) => one.command === command))
 				commands.push(command);
+			if (written.some((one, index) => one !== command.words[index]))
+				commands.push({ words: written, input: command.input });
 			command = { words: [], input: [] };
+			written = [];
 		};
-		const add = (more: string, quotes = false) => {
+		const add = (more: string, quotes = false, asWritten = more) => {
 			word = (word ?? "") + more;
+			raw += asWritten;
 			isQuoted ||= quotes;
 		};
 
@@ -127,16 +137,12 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 				add(quoted());
 			} else if (c === "$" && text[at] === "'") {
 				const [whole = "", inside = ""] = /^'((?:[^\\']|\\[\s\S])*)'/.exec(text.slice(at)) ?? [];
-				if (whole === "") unclear = true;
+				if (whole === "" || inside.includes("\\")) unclear = true;
 				at = whole === "" ? text.length : at + whole.length;
 				add(
-					inside.replace(/\\([\s\S])/g, (_, mark: string) => {
-						// The others (`\x72`) can spell anything.
-						const plain = ESCAPES[mark];
-						if (plain === undefined) unclear = true;
-						return plain ?? "";
-					}),
+					inside.replace(/\\([\s\S])/g, (_, mark: string) => ESCAPES[mark] ?? ""),
 					true,
+					inside,
 				);
 			} else if (c === "$" || c === "`") add(substitution(c));
 			else if (c === "#" && word === undefined) {
@@ -147,7 +153,10 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 				script(true);
 				add(`${c}()`);
 			} else if (c === "<" || c === ">" || (c === "&" && text[at] === ">")) {
-				if (word !== undefined && /^\d+$/.test(word) && !isQuoted) word = undefined;
+				if (word !== undefined && /^\d+$/.test(word) && !isQuoted) {
+					word = undefined;
+					raw = "";
+				}
 				endWord();
 				const [sign] = /^(?:<<<|<<-|<<|<&|<>|&>>|&>|>>|>&|>\||<|>)/.exec(text.slice(at - 1, at + 2))!;
 				at += sign.length - 1;
