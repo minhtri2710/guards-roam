@@ -303,6 +303,9 @@ const RUN_BY_GIT = /^(?:GIT_\w+|PAGER|EDITOR|VISUAL)\+?=([\s\S]*)$/;
 const SETS_GIT =
 	/^GIT_(?:CONFIG_(?:PARAMETERS|COUNT|KEY|VALUE)|EXEC_PATH|CONFIG(?:_GLOBAL|_SYSTEM)?\+?=(?!(?:\/dev\/null)?$))/;
 
+/** Where git looks for its settings. */
+const HOME_OF_GIT = /^(?:HOME|XDG_CONFIG_HOME)\+?=(?!(?:\/dev\/null)?$)/;
+
 /** Where a git command starts, behind the options before it. */
 function subcommandAt(args: readonly string[]): number {
 	let at = 0;
@@ -383,6 +386,19 @@ function namedLikeSyntax(words: readonly string[], bare: readonly number[]): num
 // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is looked for.
 const EDITS = /[\x00-\x02\x04-\x09\x0b-\x14\x16-\x1f\x7f]/;
 
+const OLD_COMMAND = "an old command that the shell may bring back: the guards can't see which";
+/** Quoted texts, over lines and within one: a comment's `'` opens none. */
+const QUOTED = [
+	/\\.|\$'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|'[^']*'/gs,
+	/\\.|\$'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|'[^'\n]*'/g,
+];
+/** Whether a typed text has a shell's history signs, `!!`, `!$`, `!-2`, `!rm` or `^old^new`, not in single quotes. */
+const recalls = (text: string) =>
+	/^\^/m.test(text) ||
+	QUOTED.some((quoted) =>
+		/![^\s=;"'()|&<>]/.test(text.replace(quoted, (each) => (each.startsWith('"') ? each : " "))),
+	);
+
 /** `isTyped`: `line` is what a terminal gets, keys as control characters. */
 export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped = false): Decision {
 	const found: Decision[] = [];
@@ -391,6 +407,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped
 	let left = MAX_COMMANDS;
 	let letters = MAX_LETTERS;
 	let fetched = "";
+	let isElsewhere = false;
 	/** Whether so many letters may still be read; the first that may not makes the line a question. */
 	const mayRead = (length: number) => {
 		if (left < 0) return false;
@@ -415,6 +432,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped
 		if (!isGuess)
 			for (const word of words) {
 				if (SETS_GIT.test(word)) unclear("other settings for git");
+				if (HOME_OF_GIT.test(word)) isElsewhere = true;
 				for (const text of textsIn(RUN_BY_GIT.exec(word)?.[1] ?? "")) run(text, true);
 			}
 		// `coproc a { b; }` runs b, and `coproc a '{' b` runs a: the words don't tell, so both are judged.
@@ -458,6 +476,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped
 		}
 		const hidden = program === "git" ? hiddenInGit(args) : undefined;
 		if (hidden !== undefined) unclear(hidden);
+		if (program === "git" && isElsewhere) unclear("other settings for git");
 		if (RUNNERS.test(program) && !isGuess) {
 			const parts = program === "git" ? withoutMessages(args) : args;
 			for (const [index, arg] of parts.entries()) {
@@ -483,11 +502,16 @@ export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped
 				.map((each) => each.slice(each.lastIndexOf("\x15") + 1))
 				.join("\n");
 			for (const script of new Set([kept, ...typed.split("\x15")])) {
-				for (const each of script.split("\n")) {
+				if (recalls(script)) unclear(OLD_COMMAND);
+				const lines = script.split("\n");
+				for (const [index, each] of lines.entries()) {
 					if (!EDITS.test(each)) continue;
-					// Keys alone, as in a menu, are a command that no rule matches.
+					// Keys alone, as in a menu, are a command that no rule matches, until Enter or C-o runs what they brought.
 					if (/[^\s\p{Cc}]/u.test(each)) unclear("a line that keys change, which the guards can't follow");
-					else found.push({ verdict: otherwise, because: `otherwise ${otherwise}` });
+					else {
+						found.push({ verdict: otherwise, because: `otherwise ${otherwise}` });
+						if (index < lines.length - 1 || each.slice(1).includes("\x0f")) unclear(OLD_COMMAND);
+					}
 				}
 				run(script.replaceAll("\t", " ").replace(new RegExp(EDITS, "g"), ""), false);
 			}

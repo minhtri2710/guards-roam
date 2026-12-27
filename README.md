@@ -122,14 +122,16 @@ follow, also one a rule would deny. So is a shell with options the guards don't 
 text (`bash -c +e '…'`, `fish --command '…'`), and a downloaded text behind an interpreter with a long option they don't know
 (`curl … | node --title a -`).
 In a terminal, so is a line that keys change: `BSpace`, `Tab`, `Up`, `C-a` or a control character beside text. `C-c` and `C-u`
-begin a new line; keys alone (`Up`, `Enter`) are a command that no rule matches.
+begin a new line; keys alone (`Up`, `q`) are a command that no rule matches. Keys that bring back an old command and run it
+in one call (`Up`, `Enter`) are asked about, and so are a shell's history signs (`!!`, `!$`, `!rm`, `^old^new`): the guards
+can't see which command that is. `HOME=…` or `XDG_CONFIG_HOME=…` in a line that runs git is asked about too.
 If it can't read the rules, nothing runs.
 
 ## What it can't stop
 
 - **What a program does.** `sh clean.sh`, `npm run clean`, `make`, `python3 -c …`, a git alias or hook you
-  already have, a shell alias (`alias g=git; g push -f`), a script named in a git setting (`-c core.hooksPath=…`), git settings found through
-  `HOME=…`: it sees
+  already have, a shell alias (`alias g=git; g push -f`), a script named in a git setting (`-c core.hooksPath=…`), a `HOME` for git set
+  in an earlier call: it sees
   that line, not what follows from it. Writing `rm -rf` into a script and running the script passes.
 - **The same thing in other words.** `rm $FLAGS x` hides the flags, `env $TOOL` the program, `mv x /tmp` is no `rm`.
   A command's name behind an empty expansion, or put together in another rare way, can pass too. So do
@@ -141,8 +143,10 @@ If it can't read the rules, nothing runs.
 - **Redirections.** `echo a > /etc/hosts` is `echo a` to a rule.
 - **Files changed without a command:** the `write` and `edit` tools, unless a rule names the whole tool.
 - **Other tools:** what an MCP server or a plugin does by itself, unless a rule names the tool.
-- **A command typed in pieces** into a terminal, or typed into a program that is no bash. Nor one the shell's history
-  brings back: `Up`, `Enter`, or `!!`.
+- **A command typed into a terminal in several calls.** Each call is judged by itself, and nothing remembers what already
+  stands on the line: `rm -r` in one call and `f x`, `Enter` in the next pass, and so do `Up` and then `Enter`. This is a way
+  round every rule for terminals.
+- **What is typed into a program that is no bash.**
 - **Another plugin** that changes a call after the guards judged it. Plugins are trusted code.
 - **Someone with a shell on this machine,** which every agent with `bash` here is. Through Pi Roam no agent can change
   the rules, remove or hide them from the guards, or answer a question, whatever its role. But a command that no rule

@@ -29,6 +29,8 @@
   `GIT_CONFIG`, and a download behind an interpreter with a long option the guards don't know (`curl … | node --title a -`).
 - In a terminal, a line that keys change (`BSpace`, `Tab`, `Up`, control characters) is asked about. `C-c` and `C-u` begin a new
   line, so what follows them is judged by itself.
+- Keys that bring back an old command and run it in one call (`Up`, `Enter`), a shell's history signs in a terminal (`!!`,
+  `!$`, `!rm`), and `HOME=…` or `XDG_CONFIG_HOME=…` before git are asked about.
 - Of several `otherwise` lines the strictest holds, no longer the last.
 - A rule that turns to deny while a call waits takes its question back.
 

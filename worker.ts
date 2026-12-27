@@ -41,6 +41,7 @@ const TYPED: Readonly<Record<string, string>> = {
 	"c-i": "\t",
 	"c-c": "\x03",
 	"c-u": "\x15",
+	"c-o": "\x0f",
 };
 
 /** What an element of `keys` types: a key that is none of `TYPED` as Escape, one that changes the line. */
@@ -56,7 +57,10 @@ export function commandOf(name: string, args: Readonly<Record<string, unknown>>)
 	if (name === BASH) return String(args.command ?? "");
 	const keys = name === SEND && Array.isArray(args.keys) ? args.keys.map((key) => typedBy(String(key))) : undefined;
 	// In a terminal a carriage return is Enter too.
-	return (name === OPEN ? String(args.command ?? "") : keys?.join(""))?.replaceAll("\r", "\n");
+	return (name === OPEN ? (args.command === undefined ? "" : `${args.command}\n`) : keys?.join(""))?.replaceAll(
+		"\r",
+		"\n",
+	);
 }
 
 /** The call as a person reads it, whole: what would hide or turn round text is written out. */

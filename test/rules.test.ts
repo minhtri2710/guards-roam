@@ -291,6 +291,11 @@ describe("caught", () => {
 			"GIT_CONFIG_GLOBAL=/tmp/a git log",
 			"export GIT_CONFIG_SYSTEM=/tmp/a",
 			"GIT_CONFIG=/tmp/a git config b",
+			"HOME=/tmp/a git log",
+			"XDG_CONFIG_HOME=/tmp/a git log",
+			"env HOME=/tmp/a git log",
+			"export HOME=/tmp/a; git log",
+			"HOME=/tmp/a sh -c 'git log'",
 			"git -c include.path=/tmp/a log",
 			"git -cincludeIf.gitdir:/.path=/tmp/a log",
 			"git config include.path /tmp/a",
@@ -298,6 +303,8 @@ describe("caught", () => {
 		all("allow", [
 			"GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git log",
 			"git --config-env=user.name=A commit",
+			"HOME=/dev/null git log",
+			"HOME=/tmp/a npm test",
 			"git add include/path.h",
 		]);
 	});

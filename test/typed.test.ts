@@ -52,22 +52,76 @@ it("judges what C-u drops too, which C-y brings back, and letters typed as keys"
 	]);
 });
 
+it("asks about an old command that keys bring back and run", () => {
+	all("ask", [
+		["Up", "Enter"],
+		["Down", "Enter"],
+		["C-p", "Enter"],
+		["C-n", "Enter"],
+		["C-r", "Enter"],
+		["\x10\r"],
+		["ls", "Enter", "Up", "Enter"],
+		["C-c", "Up", "Up", "Enter"],
+		["C-u", "Up", "Enter"],
+		["Up", "Space", "Enter"],
+		["Up", "C-o"],
+		["rm -rf x", "C-o"],
+	]);
+	const { because } = decideCommand(RULES, commandOf("pi__terminals__tools__send", { keys: ["Up", "Enter"] })!, true);
+	assert.match(because, /can't see/);
+	all("allow", [["Up"], ["C-r"], ["Up", "C-c"], ["Up", "C-u", "Enter"], ["Enter"], ["Enter", "Enter"], ["C-o"]]);
+});
+
+it("asks about the history signs of a shell", () => {
+	all("ask", [
+		["!!", "Enter"],
+		["sudo !!", "Enter"],
+		["ls !$", "Enter"],
+		["!-2\r"],
+		["!rm", "Enter"],
+		['echo "a !!"', "Enter"],
+		['echo "it\'s !!"', "Enter"],
+		["# it's", "Enter", "!!", "Enter"],
+		["# it's", "Enter", "!! 'x'", "Enter"],
+		["echo $'\\'' !! 'x'", "Enter"],
+		["echo 'a", "Enter", "b' !! 'c'", "Enter"],
+		["^ls^rm", "Enter"],
+		["ls", "C-c", "!!", "Enter"],
+	]);
+	all("allow", [
+		["echo 'a !!'", "Enter"],
+		["echo a\\!\\!", "Enter"],
+		["[ a != b ]", "Enter"],
+		["! ls", "Enter"],
+		['git commit -m "Done!"', "Enter"],
+		["echo a!; ls", "Enter"],
+		["ls a | grep '^b'", "Enter"],
+	]);
+	all("ask", [["echo $'\\'' !!", "Enter"]]);
+	for (const command of ["!!", "\x10"])
+		assert.equal(
+			decideCommand(RULES, commandOf("pi__terminals__tools__open", { command })!, true).verdict,
+			"ask",
+			JSON.stringify(command),
+		);
+	assert.equal(decideCommand(RULES, "echo !!").verdict, "allow");
+	assert.match(decideCommand(RULES, "!!\n", true).because, /can't see/);
+});
+
 it("takes keys alone for a command no rule matches", () => {
 	all("ask", [["Up", "Enter"], ["C-c"], ["q"]], parseRules("otherwise ask"));
 	all("deny", [["Up", "Enter"]], parseRules("allow ls\notherwise deny"));
 });
 
 it("asks nothing about keys alone, plain text, or where no rule asks", () => {
-	all("allow", [
-		["C-c"],
-		["Escape"],
-		["q"],
-		["Up", "Enter"],
-		["Tab"],
-		["C-d"],
-		["npm test", "Enter"],
-		["Hello", "Enter"],
-	]);
-	all("allow", [["ls", "Enter", "Up", "Enter"]]);
-	all("allow", [["rx", "BSpace", "m", "Enter"]], parseRules("allow ls"));
+	all("allow", [["C-c"], ["Escape"], ["q"], ["Tab"], ["C-d"], ["npm test", "Enter"], ["Hello", "Enter"]]);
+	all(
+		"allow",
+		[
+			["rx", "BSpace", "m", "Enter"],
+			["Up", "Enter"],
+			["!!", "Enter"],
+		],
+		parseRules("allow ls"),
+	);
 });
