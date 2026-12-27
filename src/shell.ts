@@ -25,11 +25,11 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 		unclear ||= read.unclear;
 	};
 
-	/** From behind a backtick to behind the next one. */
-	const backticks = () => {
+	/** From behind a backtick to behind the next one. `inQuotes`: between double quotes, where `\"` is a quote too. */
+	const backticks = (inQuotes: boolean) => {
 		let script = "";
 		for (; at < text.length && text[at] !== "`"; at++) {
-			if (text[at] === "\\" && /[\\$`]/.test(text[at + 1] ?? "")) at++;
+			if (text[at] === "\\" && (inQuotes ? /[\\$`"]/ : /[\\$`]/).test(text[at + 1] ?? "")) at++;
 			script += text[at];
 		}
 		if (text[at++] !== "`") unclear = true;
@@ -37,8 +37,8 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 	};
 
 	/** What a `$` or a backtick just read stands for, as a word shows it. */
-	const substitution = (mark: string): string => {
-		if (mark === "`") backticks();
+	const substitution = (mark: string, inQuotes = false): string => {
+		if (mark === "`") backticks(inQuotes);
 		else if (text[at] !== "(") return mark;
 		else {
 			at++;
@@ -56,7 +56,7 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 			if (c === "\\" && /[\\$`"\n]/.test(text[at] ?? "")) {
 				const next = text[at++]!;
 				if (next !== "\n") word += next;
-			} else word += c === "$" || c === "`" ? substitution(c) : c;
+			} else word += c === "$" || c === "`" ? substitution(c, as === "script") : c;
 		}
 		if (as === "script") unclear = true;
 		return word;

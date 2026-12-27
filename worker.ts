@@ -28,18 +28,35 @@ import { decideCommand, decideTool, parseRules, strictest } from "./src/rules.ts
 const BASH = "bash";
 const OPEN = agentTool(TerminalToolsKind.name, "open");
 const SEND = agentTool(TerminalToolsKind.name, "send");
-const TYPED: Readonly<Record<string, string>> = { Enter: "\n", "C-m": "\n", "C-j": "\n", Space: " ", Tab: " " };
+/** The names of keys as the terminals plugin reads them, with C-, M- and S- before them; any other element is text. */
+const KEY =
+	/^(?:(?:[CMS]-)*(?:Enter|Escape|B?Tab|BSpace|Space|Up|Down|Left|Right|Home|End|PageUp|PgUp|PPage|PageDown|PgDn|NPage|IC|Insert|DC|Delete|F\d\d?)|(?:[CMS]-)+.|(?:[CMS]-)*\^.)$/su;
+const TYPED: Readonly<Record<string, string>> = {
+	enter: "\n",
+	"c-m": "\n",
+	"c-j": "\n",
+	space: " ",
+	"s-space": " ",
+	tab: "\t",
+	"c-i": "\t",
+	"c-c": "\x03",
+	"c-u": "\x15",
+};
 
-/** The command line a call runs or types; undefined for any other tool. */
+/** What an element of `keys` types: a key that is none of `TYPED` as Escape, one that changes the line. */
+function typedBy(key: string): string {
+	if (!KEY.test(key)) return key;
+	if (/^S-.$/su.test(key)) return key.slice(2);
+	// Enter with a modifier may run the line as well.
+	return TYPED[key.replace("^", "C-").toLowerCase()] ?? (key.endsWith("Enter") ? "\x1b\n" : "\x1b");
+}
+
+/** The command line a call runs, or what it types, keys as control characters; undefined for any other tool. */
 export function commandOf(name: string, args: Readonly<Record<string, unknown>>): string | undefined {
 	if (name === BASH) return String(args.command ?? "");
-	const typed = name === OPEN ? [args.command ?? ""] : name === SEND ? args.keys : undefined;
-	if (!Array.isArray(typed)) return undefined;
+	const keys = name === SEND && Array.isArray(args.keys) ? args.keys.map((key) => typedBy(String(key))) : undefined;
 	// In a terminal a carriage return is Enter too.
-	return typed
-		.map((key) => TYPED[String(key)] ?? String(key))
-		.join("")
-		.replaceAll("\r", "\n");
+	return (name === OPEN ? String(args.command ?? "") : keys?.join(""))?.replaceAll("\r", "\n");
 }
 
 /** The call as a person reads it, whole: what would hide or turn round text is written out. */
@@ -58,7 +75,10 @@ export const gate = hook(ToolTask, {
 		const text = await chord(async (ctx) => (await ctx.get(Gate, {})).rules({}, ctx), context);
 		const rules = parseRules(text);
 		const command = commandOf(call.name, call.arguments);
-		const said = [decideTool(rules, call.name), command === undefined ? undefined : decideCommand(rules, command)];
+		const said = [
+			decideTool(rules, call.name),
+			command === undefined ? undefined : decideCommand(rules, command, call.name !== BASH),
+		];
 		const decision = strictest(said.filter((one) => one !== undefined));
 		const asked = await api.memo<Asked>(ASKED, context);
 		if (decision?.verdict === "deny") {

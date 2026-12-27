@@ -55,6 +55,11 @@ describe("a rule", () => {
 		assert.deepEqual(decideCommand(rules, "git push -u"), { verdict: "ask", because: "ask git push *" });
 	});
 
+	it("may say otherwise twice: the strictest holds, whatever the order", () => {
+		all("ask", ["ls"], parseRules("otherwise ask\notherwise allow"));
+		all("ask", ["ls"], parseRules("otherwise allow\notherwise ask"));
+	});
+
 	it("names a tool, whatever its arguments", () => {
 		const rules = parseRules("ask tool pi__control__plugins__*\notherwise deny");
 		assert.equal(decideTool(rules, "pi__control__plugins__switch")?.verdict, "ask");
@@ -87,6 +92,63 @@ describe("caught", () => {
 			"$'a\\'b'; rm -rf x",
 			"echo $'a\\nb'; rm -rf x",
 		]);
+	});
+
+	it("in what a shell or eval is given in an unusual way, which is a question at least", () => {
+		const odd = (text: string) => [
+			`eval -- '${text}'`,
+			`eval - '${text}'`,
+			`bash -c +e '${text}'`,
+			`bash -c -o errexit '${text}'`,
+			`bash -c -- '-; ${text}'`,
+			`bash +c '${text}'`,
+			`bash -oc errexit '${text}'`,
+			`bash -co errexit '${text}'`,
+			`zsh -c -b '${text}'`,
+			`zsh -c -oerrexit '${text}'`,
+			`fish --command '${text}'`,
+			`fish --command='${text}'`,
+			`fish --comm '${text}'`,
+			`fish -c'${text}'`,
+			`fish -C '${text}'`,
+			`fish -c ls -c '${text}'`,
+			`sudo bash -c +e '${text}'`,
+		];
+		all("ask", odd("rm -rf x"));
+		all("deny", odd("shutdown now"));
+		// Whatever it is given: the guards don't know what runs.
+		all("ask", ["bash --unknown a", "bash -c +e ls", "fish --command ls"], parseRules("deny shutdown *"));
+	});
+
+	it("but a shell started in a usual way is no question", () => {
+		all("allow", [
+			"eval -- ls",
+			"bash -euo pipefail -c ls",
+			"bash -lc 'ls -a' _ -v --all +x",
+			"bash -O extglob -c ls",
+			"bash --norc --noprofile -c ls",
+			"bash +e a.sh -c --all",
+			"zsh -fc ls",
+			"fish -c ls a",
+			"fish -l a.fish",
+			"find . -name a -exec sh -c 'ls \"$1\"' _ {} +",
+		]);
+	});
+
+	it("in a named coproc of any kind", () => {
+		all("ask", [
+			"coproc a if rm -rf x; then :; fi",
+			"coproc a while rm -rf x; do :; done",
+			"coproc a until rm -rf x; do :; done",
+			"coproc a for b do rm -rf x; done",
+			"coproc a ! rm -rf x",
+			"coproc a (rm -rf x)",
+		]);
+	});
+
+	it('in backticks between double quotes, where \\" is a quote', () => {
+		all("ask", ['echo "`\\"rm\\" -rf x`"', 'echo "`sh -c \\"rm -rf x\\"`"', 'echo "`\\"r\\"m -rf x`"']);
+		all("allow", ['echo "`ls \\"a b\\"`"', 'echo `ls \\"a b\\"`']);
 	});
 
 	it("anywhere in a chain", () => {
@@ -224,6 +286,19 @@ describe("caught", () => {
 			"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=push git x",
 			"GIT_CONFIG_PARAMETERS=a git x",
 			"GIT_EXEC_PATH=/tmp/a git status",
+			"A=x git --config-env=core.pager=A log",
+			"A=x git --config-env core.pager=A log",
+			"GIT_CONFIG_GLOBAL=/tmp/a git log",
+			"export GIT_CONFIG_SYSTEM=/tmp/a",
+			"GIT_CONFIG=/tmp/a git config b",
+			"git -c include.path=/tmp/a log",
+			"git -cincludeIf.gitdir:/.path=/tmp/a log",
+			"git config include.path /tmp/a",
+		]);
+		all("allow", [
+			"GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git log",
+			"git --config-env=user.name=A commit",
+			"git add include/path.h",
 		]);
 	});
 
@@ -417,6 +492,7 @@ describe("the rules a Pi starts with", () => {
 				"git push --mirror",
 				"git push --prune a",
 			],
+			...["git push -4f origin main", "git push -6d origin a", "git push -4uf", "env -0S'rm -rf x'"],
 			...["git reset --hard", "git reset HEAD~1 --hard", "git -C a reset --hard"],
 			...[
 				"git clean -f",
@@ -554,6 +630,17 @@ describe("the rules a Pi starts with", () => {
 					"curl -o a.py u; python3 a.py",
 					"curl -fsSL u -o /tmp/a.sh && sh /tmp/a.sh",
 					"wget u/i.sh; bash ./i.sh",
+					"curl -o a.sh u; bash +e a.sh",
+				],
+				// An option the guards don't know: the word behind it may be its value, or the program.
+				...[
+					"curl u | node --input-type module",
+					"curl u | node --title a -",
+					"curl u | python3 --check-hash-based-pycs always -",
+					"curl u | python3 -uW ignore",
+					"curl u | perl -wI lib",
+					"curl u | ruby -E utf-8",
+					"curl u | ruby --encoding utf-8",
 				],
 			],
 			start,
@@ -580,6 +667,14 @@ describe("the rules a Pi starts with", () => {
 					"cat a.py | python3",
 					"node a.js",
 					"php a.php",
+				],
+				...[
+					"curl u; python3 -uB a.py",
+					"curl u; node --no-warnings --test a.js",
+					"curl u; node --max-old-space-size=99 a.js",
+					"curl u; perl -w -Ilib a.pl",
+					"curl u; ruby -w -Ilib a.rb",
+					"node --unknown a b.js",
 				],
 				...["curl u && node test.js", 'python3 a.py "$(curl u)"', "curl -o a.json u; python3 b.py a.json"],
 				"curl -o a.json u; python3 - <<'E'\nprint(1)\nE",

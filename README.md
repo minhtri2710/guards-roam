@@ -42,7 +42,7 @@ ask tool pi__control__plugins__switch
 - `* | python` is an interpreter whose program comes from `curl` or `wget`: `curl … | python3`, `python3 -c "$(curl …)"`,
   `curl -o a.py …; python3 a.py`. So for `node`, `perl`, `ruby` and `php`; a shell fed so is matched as `sh` alone. One that
   only reads downloaded data (`curl … | python3 -m json.tool`, `… | node -e '…'`) is not meant, nor is any other pipe.
-- `otherwise` is for a command no rule matches; `allow` without the line.
+- `otherwise` is for a command no rule matches; `allow` without the line. Of several, the strictest holds.
 - `tool` and a name is a tool, whatever its arguments: also one of an MCP server. `otherwise` is not for tools.
 - Write a command without quotes: `rm '-rf' x` is matched as `rm -rf x`.
 
@@ -117,13 +117,19 @@ does and judges each command in it:
 
 A line it can't read to its end, or a command whose name is only known when it runs (`$TOOL -rf x`), is asked about.
 So is a git command that is only known when it runs (`git $OPTS push`), a git alias given with `-c` or `git config`,
-`--exec-path=…`, an `ext::` address, `GIT_CONFIG_…` variables, and a line too long to follow, also one a rule would deny.
+`--exec-path=…`, an `ext::` address, `GIT_CONFIG_…` variables, `--config-env=…`, `include.path`, and a line too long to
+follow, also one a rule would deny. So is a shell with options the guards don't know, or with one between `-c` and its
+text (`bash -c +e '…'`, `fish --command '…'`), and a downloaded text behind an interpreter with a long option they don't know
+(`curl … | node --title a -`).
+In a terminal, so is a line that keys change: `BSpace`, `Tab`, `Up`, `C-a` or a control character beside text. `C-c` and `C-u`
+begin a new line; keys alone (`Up`, `Enter`) are a command that no rule matches.
 If it can't read the rules, nothing runs.
 
 ## What it can't stop
 
 - **What a program does.** `sh clean.sh`, `npm run clean`, `make`, `python3 -c …`, a git alias or hook you
-  already have, a shell alias (`alias g=git; g push -f`), a script named in a git setting (`-c core.hooksPath=…`): it sees
+  already have, a shell alias (`alias g=git; g push -f`), a script named in a git setting (`-c core.hooksPath=…`), git settings found through
+  `HOME=…`: it sees
   that line, not what follows from it. Writing `rm -rf` into a script and running the script passes.
 - **The same thing in other words.** `rm $FLAGS x` hides the flags, `env $TOOL` the program, `mv x /tmp` is no `rm`.
   A command's name behind an empty expansion, or put together in another rare way, can pass too. So do
@@ -135,7 +141,8 @@ If it can't read the rules, nothing runs.
 - **Redirections.** `echo a > /etc/hosts` is `echo a` to a rule.
 - **Files changed without a command:** the `write` and `edit` tools, unless a rule names the whole tool.
 - **Other tools:** what an MCP server or a plugin does by itself, unless a rule names the tool.
-- **A command typed in pieces** into a terminal, or typed into a program that is no bash.
+- **A command typed in pieces** into a terminal, or typed into a program that is no bash. Nor one the shell's history
+  brings back: `Up`, `Enter`, or `!!`.
 - **Another plugin** that changes a call after the guards judged it. Plugins are trusted code.
 - **Someone with a shell on this machine,** which every agent with `bash` here is. Through Pi Roam no agent can change
   the rules, remove or hide them from the guards, or answer a question, whatever its role. But a command that no rule
@@ -155,7 +162,8 @@ It matches words and, if in doubt, asks. So with the first rules it also asks ab
 - the name of a shell among the words of a program that runs others: `xargs grep bash`, `command -v bash`,
   `find . -name sh`, `fd -e sh`, `docker exec -it web bash`;
 - what it can't read: `eval "$(ssh-agent -s)"`, `$EDITOR a`, `IFS=$'\n' read a`, `x=$((1 << 3))`, `files=(*.ts)`, some `case` and
-  `[[ $x =~ ^(a|b)$ ]]` lines, a quote that isn't closed, `bash <<E` with any text.
+  `[[ $x =~ ^(a|b)$ ]]` lines, a quote that isn't closed, `bash <<E` with any text, `bash -c -- ls`,
+  `git --config-env=http.extraHeader=A fetch`, and `cd sr`, `Tab`, `Enter` typed into a terminal.
 
 Delete or narrow the line that asks too often for you. What it can't read is always asked about, unless no line asks or
 denies.

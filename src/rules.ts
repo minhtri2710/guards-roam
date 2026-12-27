@@ -100,13 +100,14 @@ export function parseRules(text: string): Rules {
 	const rules: Rule[] = [];
 	const problems: number[] = [];
 	let otherwise: Verdict = "allow";
+	const isStricter = (verdict: Verdict) => VERDICTS.indexOf(verdict) > VERDICTS.indexOf(otherwise);
 	for (const [index, raw] of text.split("\n").entries()) {
 		const line = raw.trim().replace(/\s+/g, " ");
 		if (line === "" || line.startsWith("#")) continue;
 		const [, word, pattern = ""] = /^(\S+) (.+)$/.exec(line) ?? [];
 		const verdict = VERDICTS.find((each) => each === (word === "otherwise" ? pattern : word));
 		if (verdict === undefined) problems.push(index + 1);
-		else if (word === "otherwise") otherwise = verdict;
+		else if (word === "otherwise") otherwise = isStricter(verdict) ? verdict : otherwise;
 		else rules.push({ verdict, pattern, line: index + 1 });
 	}
 	return { rules, otherwise, problems };
@@ -161,6 +162,7 @@ const ASSIGNMENT = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=/;
 const KEYWORD = /^(?:if|then|elif|else|fi|while|until|do|done|esac|coproc|[!{}])$/;
 const HEAD = /^(?:for|select|case|function)$/;
 const SHELLS = /^(?:ba|z|da|k|a|fi|c|tc)?sh$/;
+const isSyntax = (word = "") => KEYWORD.test(word) || HEAD.test(word);
 /** Programs that run the command their arguments name. */
 const RUNNERS =
 	/^(?:sudo|doas|su|pkexec|run0|env|cross-env|direnv|mise|command|builtin|exec|time|timeout|gtimeout|nohup|nice|ionice|taskset|stdbuf|setsid|caffeinate|flock|watch|xargs|parallel|find|fd|ssh|script|trap|busybox|npx|bunx|pnpx|npm|pnpm|yarn|bun|uv|uvx|poetry|pipx|docker|podman|nix-shell|git)$/;
@@ -186,11 +188,42 @@ function shellOperands(args: readonly string[], takesNext: RegExp): readonly str
 	return args.slice(at);
 }
 
-/** `args` with `-rf` as `-r -f`; with `values`, also `-xf=a` as `-x -f=a`. */
-const flagsApart = (args: readonly string[], values: boolean) =>
+/** The options of a shell that take no code and, but for these three, no next word. */
+const SHELL_LONG =
+	/^--(?:norc|noprofile|posix|login|interactive|verbose|restricted|no-config|private|version|help|rcfile|init-file|emulate)$/;
+const SHELL_LONG_TAKES = /^--(?:rcfile|init-file|emulate)$/;
+
+/**
+ * Whether the options of a shell are only ones the guards know, each where it usually stands: then `-c` and the word
+ * behind it is all the code the arguments hold. Anything else may be code, or move it.
+ */
+function isPlainShell(program: string, args: readonly string[]): boolean {
+	const isFish = program === "fish";
+	for (let at = 0; at < args.length; at++) {
+		const arg = args[at]!;
+		if (!/^[-+]./.test(arg) || arg === "--") return true;
+		if (arg.startsWith("--")) {
+			if (!SHELL_LONG.test(arg)) return false;
+			if (SHELL_LONG_TAKES.test(arg)) at++;
+		} else if (/^-[A-Za-z]*c[A-Za-z]*$/.test(arg)) {
+			// Fish takes the rest of the word as the code, and more than one `-c`.
+			if (isFish) return /^-[ilNPn]*c$/.test(arg) && !args.slice(at + 1).some((later) => later.startsWith("-"));
+			return !/o/i.test(arg) && !/^[-+]/.test(args[at + 1] ?? "");
+		} else if (!(isFish ? /^-[ilNPnv]+$/ : /^[-+][A-Zabd-z]*$/).test(arg)) return false;
+		else if (/o/i.test(arg)) {
+			if (!/^[^oO]*[oO]$/.test(arg)) return false;
+			at++;
+		}
+	}
+	return true;
+}
+
+/** `args` with `-rf` as `-r -f`; with `values`, also `-xf=a` as `-x -f=a`; with `digits`, `-4f` as `-4 -f`. */
+const flagsApart = (args: readonly string[], values: boolean, digits = false) =>
 	args.flatMap((arg) => {
 		if (arg.length < 3 || !arg.startsWith("-")) return [arg];
-		const [, flags = "", value = ""] = /^-([A-Za-z]{2,})([\s\S]*)$/.exec(arg) ?? [];
+		const together = digits ? /^-([A-Za-z\d]{2,})([\s\S]*)$/ : /^-([A-Za-z]{2,})([\s\S]*)$/;
+		const [, flags = "", value = ""] = together.exec(arg) ?? [];
 		if (flags === "" || (value !== "" && !values)) return [arg];
 		return [...flags].map((flag, at) => `-${flag}${at + 1 === flags.length ? value : ""}`);
 	});
@@ -217,21 +250,28 @@ function otherWords(program: string, args: readonly string[]): string[] {
 	const texts = readings
 		.filter((words, index) => readings.findIndex(({ length }) => length === words.length) === index)
 		.flatMap((words) =>
-			words.some((arg) => /^-[A-Za-z]{2}/.test(arg))
-				? [words, flagsApart(words, false), flagsApart(words, true)]
+			words.some((arg) => /^-[A-Za-z\d]{2}/.test(arg))
+				? [words, flagsApart(words, false), flagsApart(words, true), flagsApart(words, true, true)]
 				: [words],
 		);
 	return texts.map((words) => [program, ...words].join(" "));
 }
 
-/** Per interpreter: the option that holds its program (or names a module), and the options that take the next word. */
+/**
+ * Per interpreter: the option that holds its program (or names a module), and the options that take the next word. Its
+ * other short options take none.
+ */
 const INTERPRETERS: Readonly<Record<string, readonly [RegExp, RegExp]>> = {
-	python: [/^-[A-Za-z]*[cm]/, /^-[WX]$/],
+	python: [/^-[A-Za-z]*[cm]/, /^-[A-VYZa-z]*[WX]$/],
 	node: [/^(?:-[a-z]*[ep]|--(?:eval|print)(?:=.*)?)$/s, /^(?:-[rC]|--(?:require|import|loader|conditions))$/],
-	perl: [/^-(?![MI])\w*[eE]/, /^-I$/],
-	ruby: [/^-(?![rI])\w*e/, /^-[rIC]$/],
+	perl: [/^-(?![MI])\w*[eE]/, /^-[a-ln-zA-HJ-LN-Z]*I$/],
+	ruby: [/^-(?![rI])\w*e/, /^-[A-BDF-HJ-Za-qs-z]*[rICE]$/],
 	php: [/^(?:-r|--run)/, /^-[dcz]$/],
 };
+
+/** Long options that take no next word. Behind any other the program may be the next word or the one after. */
+const LONG_ALONE =
+	/=|^--(?:no-.*|version|help|check|test|watch|inspect|inspect-brk|expose-gc|enable-source-maps|preserve-symlinks|trace-(?:warnings|uncaught|deprecation)|experimental-(?:strip-types|transform-types|vm-modules))$/s;
 
 /**
  * What runs a download, for `ask` and `deny`: `sh` or `curl | python`, when `program` takes its program from its input, a
@@ -241,12 +281,14 @@ function runsDownload(program: string, { words, input }: Pick<Command, "words" |
 	if (fetched === "") return [];
 	const [, name = ""] = /^([a-z]+?)[\d.]*$/.exec(program) ?? [];
 	const [holdsCode, takesNext] = Object.hasOwn(INTERPRETERS, name) ? INTERPRETERS[name]! : [/^-\w*c/, SHELL_TAKES[1]!];
-	const text = SHELLS.test(program) ? program : Object.hasOwn(INTERPRETERS, name) ? `curl | ${name}` : undefined;
+	const isShell = SHELLS.test(program);
+	const text = isShell ? program : Object.hasOwn(INTERPRETERS, name) ? `curl | ${name}` : undefined;
 	if (text === undefined) return [];
 	let at = 1;
-	for (; /^-./.test(words[at] ?? "") && words[at] !== "--"; at++) {
+	for (; (isShell ? /^[-+]./ : /^-./).test(words[at] ?? "") && words[at] !== "--"; at++) {
 		if (holdsCode.test(words[at]!)) return `${words[at]} ${words[at + 1]}`.includes("$()") ? [text] : [];
 		if (takesNext.test(words[at]!)) at++;
+		else if (!isShell && words[at]!.startsWith("--") && !LONG_ALONE.test(words[at]!)) return [text];
 	}
 	if (words[at] === "--") at++;
 	const script = words[at] ?? "-";
@@ -258,7 +300,8 @@ function runsDownload(program: string, { words, input }: Pick<Command, "words" |
 
 /** Variables that name a command git or a pager runs, and those that give git other settings or programs. */
 const RUN_BY_GIT = /^(?:GIT_\w+|PAGER|EDITOR|VISUAL)\+?=([\s\S]*)$/;
-const SETS_GIT = /^GIT_(?:CONFIG_(?:PARAMETERS|COUNT|KEY|VALUE)|EXEC_PATH)/;
+const SETS_GIT =
+	/^GIT_(?:CONFIG_(?:PARAMETERS|COUNT|KEY|VALUE)|EXEC_PATH|CONFIG(?:_GLOBAL|_SYSTEM)?\+?=(?!(?:\/dev\/null)?$))/;
 
 /** Where a git command starts, behind the options before it. */
 function subcommandAt(args: readonly string[]): number {
@@ -273,6 +316,10 @@ function hiddenInGit(args: readonly string[]): string | undefined {
 	for (const [index, arg] of args.entries()) {
 		if (/^(?:-c|--config-env=)?alias\./i.test(arg)) return "a git alias";
 		if (/^--exec-path=|ext::/.test(arg)) return "git with a program of its own";
+		if (/^(?:-c)?include(?:if\..*)?\.path(?:=|$)/is.test(arg)) return "other settings for git";
+		const fromVariable = args[index - 1] === "--config-env" ? arg : /^--config-env=(.*)$/s.exec(arg)?.[1];
+		if (fromVariable !== undefined && !/^user\./i.test(fromVariable))
+			return "a git setting that is only known when it runs";
 		const setting = args[index - 1] === "-c" ? arg : /^-c./.test(arg) ? arg.slice(2) : "";
 		if (/=.*\$/s.test(setting) && !/^user\./i.test(setting)) return "a git setting that is only known when it runs";
 	}
@@ -293,7 +340,7 @@ function withoutMessages(args: readonly string[]): readonly string[] {
 /** The texts one argument may hand a shell: all of it, the value of `--exec=…`, or of `-x…`. `!` is git's for a shell. */
 function textsIn(arg: string): string[] {
 	if (!/\s|^-/.test(arg)) return [];
-	const [, flags = ""] = /^-([A-Za-z]{1,20})/.exec(arg) ?? [];
+	const [, flags = ""] = /^-([A-Za-z\d]{1,20})/.exec(arg) ?? [];
 	const texts = [arg, arg.replace(/^[^\s=]*=/, ""), ...[...flags].map((_, index) => arg.slice(index + 2))];
 	return [...new Set(texts.map((text) => text.replace(/^!/, "")))];
 }
@@ -332,7 +379,12 @@ function namedLikeSyntax(words: readonly string[], bare: readonly number[]): num
 	return -1;
 }
 
-export function decideCommand({ rules, otherwise }: Rules, line: string): Decision {
+/** What a terminal does with a control character, but for a line's end, C-c and C-u: it changes what stands there. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is looked for.
+const EDITS = /[\x00-\x02\x04-\x09\x0b-\x14\x16-\x1f\x7f]/;
+
+/** `isTyped`: `line` is what a terminal gets, keys as control characters. */
+export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped = false): Decision {
 	const found: Decision[] = [];
 
 	const unclear = (what: string) => found.push({ verdict: "ask", because: what });
@@ -369,7 +421,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 		const named = as === undefined && bare !== undefined ? namedLikeSyntax(words, bare) : -1;
 		if (named >= 0) judge({ words: words.slice(named), input }, isPart, "named");
 		const coproc = as !== undefined ? -1 : words.indexOf("coproc");
-		if (coproc >= 0 && words[coproc + 2] === "{") judge({ words: words.slice(coproc + 2), input }, true);
+		if (coproc >= 0 && isSyntax(words[coproc + 2])) judge({ words: words.slice(coproc + 2), input }, true);
 		const [name = "", ...args] = as === undefined ? plain(words) : words;
 		if (name === "") return;
 		const program = name.slice(name.lastIndexOf("/") + 1).toLowerCase();
@@ -391,11 +443,18 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 		if (!isGuess && COMPUTED.test(name) && name !== "[[")
 			unclear(`a command whose name is only known when it runs: ${name}`);
 
-		if (program === "eval") run(args.join(" "), isPart);
+		if (program === "eval") {
+			run(args.join(" "), isPart);
+			if (/^--?$/.test(args[0] ?? "")) run(args.slice(1).join(" "), isPart);
+		}
 		if (SHELLS.test(program)) {
 			const flag = args.findIndex((arg) => /^-\w*c/.test(arg));
 			const script = flag < 0 ? undefined : args.slice(flag + 1).find((arg) => !arg.startsWith("-"));
 			for (const text of script === undefined ? input : [script]) run(text, isPart);
+			if (!isPlainShell(program, args)) {
+				unclear("a shell with options the guards don't know");
+				for (const arg of args) for (const text of new Set([arg, ...textsIn(arg)])) run(text, true);
+			}
 		}
 		const hidden = program === "git" ? hiddenInGit(args) : undefined;
 		if (hidden !== undefined) unclear(hidden);
@@ -416,9 +475,30 @@ export function decideCommand({ rules, otherwise }: Rules, line: string): Decisi
 		for (const command of read.commands) judge(command, isPart);
 	};
 
+	/** C-c drops what was typed, C-u the line it stands on. What C-u drops is judged too: C-y brings it back. */
+	const type = (text: string) => {
+		for (const typed of text.split("\x03")) {
+			const kept = typed
+				.split("\n")
+				.map((each) => each.slice(each.lastIndexOf("\x15") + 1))
+				.join("\n");
+			for (const script of new Set([kept, ...typed.split("\x15")])) {
+				for (const each of script.split("\n")) {
+					if (!EDITS.test(each)) continue;
+					// Keys alone, as in a menu, are a command that no rule matches.
+					if (/[^\s\p{Cc}]/u.test(each)) unclear("a line that keys change, which the guards can't follow");
+					else found.push({ verdict: otherwise, because: `otherwise ${otherwise}` });
+				}
+				run(script.replaceAll("\t", " ").replace(new RegExp(EDITS, "g"), ""), false);
+			}
+		}
+		if (found.length === 0 && text !== "") found.push({ verdict: otherwise, because: `otherwise ${otherwise}` });
+	};
+
 	// With nothing to ask about or deny, nothing can hide.
 	if (otherwise === "allow" && rules.every(({ verdict }) => verdict === "allow"))
 		return { verdict: "allow", because: "otherwise allow" };
-	run(line, false);
+	if (isTyped) type(line);
+	else run(line, false);
 	return strictest(found) ?? { verdict: "allow", because: "no command" };
 }

@@ -230,6 +230,7 @@ it("asks about a script's calls, a terminal's commands and a tool a rule names",
 		[`${terminal}open`, { command: "touch nested.txt" }],
 		[`${terminal}send`, { window: 1, keys: ["touch", "Space", "nested.txt", "Enter"] }],
 		[`${terminal}send`, { window: 1, keys: ["ls\rtouch nested.txt\r"] }],
+		[`${terminal}send`, { window: 1, keys: ["tox", "BSpace", "uch nested.txt", "Enter"] }],
 		["pi__docs__tools__list", {}],
 	] as const) {
 		const session = await inScript(tool, args);

@@ -22,6 +22,14 @@
 - A quoted word that looks like the shell's own (`'{' x`, `'for' x`) is judged as a program's name too, and the body of
   `for a do …; done` is read.
 - A line too long to follow is asked about soon, instead of read for many seconds.
+- A shell with options the guards don't know is asked about, and all it is given is read: `bash -c +e '…'`,
+  `bash -c -o errexit '…'`, `fish --command '…'`. Also read: `eval -- '…'`, `coproc a if …`, and `\"` in backticks between
+  double quotes. These ran without a question.
+- Also asked about: `git push -4f`, `git --config-env=…`, `include.path`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and
+  `GIT_CONFIG`, and a download behind an interpreter with a long option the guards don't know (`curl … | node --title a -`).
+- In a terminal, a line that keys change (`BSpace`, `Tab`, `Up`, control characters) is asked about. `C-c` and `C-u` begin a new
+  line, so what follows them is judged by itself.
+- Of several `otherwise` lines the strictest holds, no longer the last.
 - A rule that turns to deny while a call waits takes its question back.
 
 ## [0.1.0]
