@@ -1,4 +1,5 @@
 // What the rules catch in a command line and what they don't: quotes, chains, subshells, scripts.
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: they are a shell's.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
@@ -75,6 +76,13 @@ describe("a rule", () => {
 		const { user, system } = process.cpuUsage(before);
 		assert.ok(user + system < 1_000_000);
 	});
+
+	it("asks about brackets too deep to read", () => {
+		all(
+			"ask",
+			["$(", "(", "${", '"$('].map((open) => `${open.repeat(20_000)}ls`),
+		);
+	});
 });
 
 describe("caught", () => {
@@ -149,6 +157,87 @@ describe("caught", () => {
 	it('in backticks between double quotes, where \\" is a quote', () => {
 		all("ask", ['echo "`\\"rm\\" -rf x`"', 'echo "`sh -c \\"rm -rf x\\"`"', 'echo "`\\"r\\"m -rf x`"']);
 		all("allow", ['echo "`ls \\"a b\\"`"', 'echo `ls \\"a b\\"`']);
+	});
+
+	it("behind an expansion or a here-document that only looks finished, as a question at least", () => {
+		const start = parseRules(DEFAULT_RULES);
+		all(
+			"ask",
+			[
+				"echo ${a:- # }; rm -rf x",
+				'echo "${a:-" # "}"; rm -rf x',
+				"echo ${a:-<<E}\nrm -rf x\nE}",
+				"echo ${a:-( # }; rm -rf x\n)",
+				'echo "${ rm -rf x; }"',
+				"m[ # ]=1; rm -rf x",
+				"[[ a == @( # ) ]]; rm -rf x\n)",
+				"cat <<E\na\\\nE\n'\nE\nrm -rf x\necho a #'",
+				"cat <<E\nE\\\n\nrm -rf x\nE",
+				"cat <<-E\na\\\n\tE\n'\nE\nrm -rf x\necho a #'",
+			],
+			start,
+		);
+		all(
+			"allow",
+			[
+				"echo ${a:-b} ${#a} ${a##*/} ${a:-$(pwd)} # rm -rf x",
+				'echo "${a:-"b c"}" "${a:-$(cat "b c")}" "${a//;/ }"',
+				"cat <<E\na \\\nb\nE",
+				"cat <<'E'\na\\\nE",
+			],
+			start,
+		);
+	});
+
+	it("in the words only zsh and fish have", () => {
+		all("deny", [
+			"zsh -c 'noglob shutdown now'",
+			"zsh -c 'nocorrect shutdown now'",
+			"zsh -c '=shutdown now'",
+			"zsh -c 'repeat 1 shutdown now'",
+			"zsh -c 'if [[ -n a ]] shutdown now'",
+			"zsh -c '{ ls } always { shutdown now }'",
+			"zsh -c 'if [[ a ]] { ls } else { shutdown now }'",
+			"fish -c 'true; and shutdown now'",
+			"fish -c 'false; or shutdown now'",
+			"fish -c 'not shutdown now'",
+			"fish -c 'begin shutdown now; end'",
+		]);
+	});
+
+	it("in variables a shell expands, and as a question where a pipe brings the command", () => {
+		all("deny", [
+			"BASH_ENV='$(shutdown now)' bash a",
+			"ENV='$(shutdown now)' sh a",
+			"PS4='$(shutdown now)' bash -xc ls",
+			"PROMPT_COMMAND='shutdown now' bash a",
+		]);
+		const start = parseRules(DEFAULT_RULES);
+		all(
+			"ask",
+			[
+				"printf a | xargs -0 bash -c",
+				"printf a | xargs -0 sh -lc",
+				"echo a | xargs env",
+				"echo a | xargs -n 1 sudo",
+				"echo a | xargs -0 node -e",
+				"echo a | xargs -0 python3 -c",
+				"echo a | xargs -I% sh -c %",
+				"echo a | xargs -I % %",
+			],
+			start,
+		);
+		all(
+			"allow",
+			[
+				"PS4='+ $LINENO: ' bash -xc ls",
+				"ENV=prod npm test",
+				"ls | xargs wc -c",
+				"ls | xargs -I% cp % /tmp",
+				"ls | xargs",
+			],
+			start,
+		);
 	});
 
 	it("anywhere in a chain", () => {
@@ -292,6 +381,13 @@ describe("caught", () => {
 			"export GIT_CONFIG_SYSTEM=/tmp/a",
 			"GIT_CONFIG=/tmp/a git config b",
 			"HOME=/tmp/a git log",
+			"git clone --config=alias.x=y a",
+			"git clone --conf=include.path=y a",
+			"git clone --config=core.sshCommand='rm -rf x' ssh://a/b",
+			"git clone --conf core.sshCommand=$A ssh://a/b",
+			'git -c "$X" zy',
+			'git -c"$X" zy',
+			'git config "$X" "$Y"',
 			"XDG_CONFIG_HOME=/tmp/a git log",
 			"env HOME=/tmp/a git log",
 			"export HOME=/tmp/a; git log",
@@ -304,6 +400,8 @@ describe("caught", () => {
 			"GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git log",
 			"git --config-env=user.name=A commit",
 			"HOME=/dev/null git log",
+			'git config --get "$X"',
+			"git clone --config=user.name=a b",
 			"HOME=/tmp/a npm test",
 			"git add include/path.h",
 		]);
@@ -497,6 +595,10 @@ describe("the rules a Pi starts with", () => {
 				"git push -d origin a",
 				"git push origin :a",
 				"git push --mirror",
+				"git push --m a",
+				"git push --mir a",
+				"git push --pru a",
+				"git -C a reset --h",
 				"git push --prune a",
 			],
 			...["git push -4f origin main", "git push -6d origin a", "git push -4uf", "env -0S'rm -rf x'"],

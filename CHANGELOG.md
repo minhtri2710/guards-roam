@@ -31,6 +31,10 @@
   line, so what follows them is judged by itself.
 - Keys that bring back an old command and run it in one call (`Up`, `Enter`), a shell's history signs in a terminal (`!!`,
   `!$`, `!rm`), and `HOME=…` or `XDG_CONFIG_HOME=…` before git are asked about.
+- These ran without a question: what stands behind `${a:- # }` or a here-document line that ends in `\`, words of zsh and fish
+  (`and`, `begin`, `noglob`, `repeat`), `$(…)` in `BASH_ENV`, `ENV` and `PS4`, a command that a pipe brings
+  (`… | xargs bash -c`), `git clone --config=…`, `git -c "$X"`, and git's short forms (`git push --mir`, `git reset --h`).
+- Brackets nested too deep to read are a question; they were an error.
 - Of several `otherwise` lines the strictest holds, no longer the last.
 - A rule that turns to deny while a call waits takes its question back.
 

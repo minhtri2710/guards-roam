@@ -39,6 +39,7 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 	/** What a `$` or a backtick just read stands for, as a word shows it. */
 	const substitution = (mark: string, inQuotes = false): string => {
 		if (mark === "`") backticks(inQuotes);
+		else if (text[at] === "{") return expansion(inQuotes || as === "body");
 		else if (text[at] !== "(") return mark;
 		else {
 			at++;
@@ -62,10 +63,37 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 		return word;
 	};
 
+	/** `${…}` as written, from its `{` to behind its `}`; what stands in it opens no comment and ends no command. */
+	const expansion = (inQuotes: boolean): string => {
+		const from = at++;
+		// `${ a; }` and `${|a;}` run a.
+		if (/[\s|]/.test(text[at] ?? "")) unclear = true;
+		while (at < text.length) {
+			const c = text[at++]!;
+			if (c === "}") return `$${text.slice(from, at)}`;
+			if (c === "\\") at++;
+			else if (c === '"' && as === "script") quoted();
+			else if (c === '"' || c === "'") {
+				// Whether it is a quote here depends on the shell and the operator: only a text that is the same either way is clear.
+				const end = text.indexOf(c, at);
+				if (end < 0 || (inQuotes && /[}"'$`\\]/.test(text.slice(at, end))) || text[at - 2] === "$") unclear = true;
+				if (end >= 0) at = end + 1;
+			} else if (c === "$" || c === "`") substitution(c, inQuotes);
+			else if ((c === "<" || c === ">") && text[at] === "(" && !inQuotes) {
+				at++;
+				script(true);
+			}
+		}
+		unclear = true;
+		return `$${text.slice(from)}`;
+	};
+
 	/** The lines after the current one that the here-documents of that line take. */
 	const bodies = (documents: readonly HereDocument[]) => {
 		for (const { command, end, tabs, raw } of documents) {
 			const lines: string[] = [];
+			/** The lines before that a `\` joins with the next one. */
+			let joined: string | undefined;
 			for (;;) {
 				if (at >= text.length) {
 					unclear = true;
@@ -74,7 +102,12 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 				const stop = text.indexOf("\n", at);
 				const line = text.slice(at, stop < 0 ? text.length : stop);
 				at = stop < 0 ? text.length : stop + 1;
-				if ((tabs ? line.replace(/^\t+/, "") : line) === end) break;
+				const plain = tabs ? line.replace(/^\t+/, "") : line;
+				// Shells differ in whether such a line is the end.
+				if (joined !== undefined && (plain === end || joined + plain === end)) unclear = true;
+				if (plain === end) break;
+				const goesOn = !raw && /(?<!\\)(?:\\\\)*\\$/.test(plain);
+				joined = goesOn ? (joined ?? "") + plain.slice(0, -1) : undefined;
 				lines.push(line);
 			}
 			const body = lines.join("\n");
@@ -84,7 +117,7 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 	};
 
 	/** Commands up to the end of the text or, `nested`, to behind the `)` that closes them. `sums`: `((` begins it. */
-	const script = (nested: boolean, sums = false): void => {
+	const script = (nested: boolean, sums = false, inPattern = false): void => {
 		let command: Command = { words: [], bare: [], input: [] };
 		let word: string | undefined;
 		/** The command's words and the current one with the escapes of `$'…'` as written. */
@@ -95,6 +128,8 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 		/** What the next word is, when it is none of the command's. */
 		let next: "target" | "string" | "document" | "tabbed document" | undefined;
 		let documents: HereDocument[] = [];
+		/** Whether a `(` stood where it may belong to a pattern, `@(a)`, in which `#` is a letter. */
+		let isPattern = inPattern;
 
 		const endWord = () => {
 			if (word === undefined) return;
@@ -152,6 +187,7 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 				);
 			} else if (c === "$" || c === "`") add(substitution(c));
 			else if (c === "#" && word === undefined) {
+				if (isPattern || command.words.some((one) => /^\w+\[[^\]]*$/.test(one))) unclear = true;
 				const end = text.indexOf("\n", at);
 				at = end < 0 ? text.length : end;
 			} else if ((c === "<" || c === ">") && text[at] === "(") {
@@ -176,8 +212,9 @@ export function readShell(text: string, as: "script" | "body" = "script"): Read 
 				documents = [];
 			} else if (c === ";" || c === "&" || c === "|") endCommand();
 			else if (c === "(") {
+				isPattern ||= /[?*+@!]$/.test(word ?? "");
 				endCommand();
-				script(true, sums || text[at] === "(");
+				script(true, sums || text[at] === "(", isPattern);
 			} else if (c === ")") {
 				endCommand();
 				if (!nested) continue;

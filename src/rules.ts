@@ -1,6 +1,6 @@
 // The rules: `allow`, `ask` or `deny` and a pattern per line, where `*` is any text. Of all that match a command line,
 // the strictest wins. Pure: the gate decides with it, the server and the page check a text with it.
-import { type Command, readShell } from "./shell.ts";
+import { type Command, type Read, readShell } from "./shell.ts";
 
 const VERDICTS = ["allow", "ask", "deny"] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -163,9 +163,9 @@ const KEYWORD = /^(?:if|then|elif|else|fi|while|until|do|done|esac|coproc|[!{}])
 const HEAD = /^(?:for|select|case|function)$/;
 const SHELLS = /^(?:ba|z|da|k|a|fi|c|tc)?sh$/;
 const isSyntax = (word = "") => KEYWORD.test(word) || HEAD.test(word);
-/** Programs that run the command their arguments name. */
+/** Programs, and words of zsh and fish, that run the command their arguments name. */
 const RUNNERS =
-	/^(?:sudo|doas|su|pkexec|run0|env|cross-env|direnv|mise|command|builtin|exec|time|timeout|gtimeout|nohup|nice|ionice|taskset|stdbuf|setsid|caffeinate|flock|watch|xargs|parallel|find|fd|ssh|script|trap|busybox|npx|bunx|pnpx|npm|pnpm|yarn|bun|uv|uvx|poetry|pipx|docker|podman|nix-shell|git)$/;
+	/^(?:and|or|not|begin|always|repeat|noglob|nocorrect|sudo|doas|su|pkexec|run0|env|cross-env|direnv|mise|command|builtin|exec|time|timeout|gtimeout|nohup|nice|ionice|taskset|stdbuf|setsid|caffeinate|flock|watch|xargs|parallel|find|fd|ssh|script|trap|busybox|npx|bunx|pnpx|npm|pnpm|yarn|bun|uv|uvx|poetry|pipx|docker|podman|nix-shell|git)$/;
 /** The options before a subcommand that take the next word. */
 const BEFORE_SUBCOMMAND: Readonly<Record<string, RegExp>> = {
 	git: /^(?:-[Cc]|--(?:git-dir|work-tree|namespace|super-prefix|config-env|attr-source))$/,
@@ -254,8 +254,13 @@ function otherWords(program: string, args: readonly string[]): string[] {
 				? [words, flagsApart(words, false), flagsApart(words, true), flagsApart(words, true, true)]
 				: [words],
 		);
-	return texts.map((words) => [program, ...words].join(" "));
+	// Git takes a long option by its first letters.
+	const whole = (arg: string) => GIT_LONG.find((long) => arg.length > 2 && long.startsWith(arg)) ?? arg;
+	return [...texts, ...(program === "git" ? texts.map((words) => words.map(whole)) : [])].map((words) =>
+		[program, ...words].join(" "),
+	);
 }
+const GIT_LONG = ["--mirror", "--prune", "--hard"];
 
 /**
  * Per interpreter: the option that holds its program (or names a module), and the options that take the next word. Its
@@ -298,8 +303,39 @@ function runsDownload(program: string, { words, input }: Pick<Command, "words" |
 	return runs ? [text] : [];
 }
 
-/** Variables that name a command git or a pager runs, and those that give git other settings or programs. */
-const RUN_BY_GIT = /^(?:GIT_\w+|PAGER|EDITOR|VISUAL)\+?=([\s\S]*)$/;
+/** Whether `xargs` or `parallel` with `args` takes from its input a command, or the text a shell or interpreter runs. */
+function runsInput(program: string, args: readonly string[]): boolean {
+	const isBefore = (arg: string) => /^(?:-|\w+=|[\d.]+[smhd]?$)/.test(arg);
+	const nameOf = (arg = "") => arg.slice(arg.lastIndexOf("/") + 1).toLowerCase();
+	const takesCode = (at: number) =>
+		args.slice(0, at).some((arg) => {
+			const name = nameOf(arg);
+			const holdsCode = SHELLS.test(name) ? /^-\w*c/ : INTERPRETERS[/^([a-z]+?)[\d.]*$/.exec(name)?.[1] ?? ""]?.[0];
+			return holdsCode?.test(args[at]!) && /^(?:-\w{1,5}|--\w+)$/.test(args[at]!);
+		});
+	const flag = args.findIndex((arg) => /^(?:-I|--replace=)/.test(arg));
+	if (flag < 0) {
+		const last = args.findLastIndex((arg) => !isBefore(arg));
+		if (last < 0) return program === "parallel";
+		const name = nameOf(args[last]);
+		return RUNNERS.test(name) || SHELLS.test(name) || takesCode(args.length - 1);
+	}
+	const mark = args[flag] === "-I" ? (args[flag + 1] ?? "") : args[flag]!.replace(/^(?:-I|--replace=)/, "");
+	const first = flag + (args[flag] === "-I" ? 2 : 1);
+	return args.some((arg, at) => {
+		if (at < first || mark === "" || !arg.includes(mark)) return false;
+		if (arg === mark && takesCode(at - 1)) return true;
+		const before = args.slice(first, at).findLast((one) => !isBefore(one));
+		return before === undefined
+			? !isBefore(arg)
+			: /^(?:env|command|exec|nice|nohup|time|timeout)$/.test(nameOf(before));
+	});
+}
+
+/** Variables whose substitutions a shell runs. */
+const EXPANDED = /^(?:BASH_ENV|ENV|PS[0-4])\+?=([\s\S]*)$/;
+/** Variables that name a command git, a pager or bash runs, and those that give git other settings or programs. */
+const RUN_BY_GIT = /^(?:GIT_\w+|PAGER|EDITOR|VISUAL|PROMPT_COMMAND)\+?=([\s\S]*)$/;
 const SETS_GIT =
 	/^GIT_(?:CONFIG_(?:PARAMETERS|COUNT|KEY|VALUE)|EXEC_PATH|CONFIG(?:_GLOBAL|_SYSTEM)?\+?=(?!(?:\/dev\/null)?$))/;
 
@@ -316,14 +352,26 @@ function subcommandAt(args: readonly string[]): number {
 /** What git may run that a line doesn't show: a name the shell makes, an alias, a program from elsewhere. */
 function hiddenInGit(args: readonly string[]): string | undefined {
 	if (/[$`*?{]/.test(args[subcommandAt(args)] ?? "")) return "a git command that is only known when it runs";
-	for (const [index, arg] of args.entries()) {
+	const start = subcommandAt(args);
+	if (args[start] === "config" && !args.some((arg) => /^(?:get|list|unset|-l|--(?:get|list|unset).*)$/.test(arg))) {
+		const operands = args
+			.slice(start + 1)
+			.filter((arg, at, all) => !/^-/.test(arg) && !/^(?:-f|--file)$/.test(all[at - 1] ?? ""));
+		if (operands.slice(0, -1).some((arg) => /[$`]/.test(arg))) return "a git setting that is only known when it runs";
+	}
+	for (const [index, word] of args.entries()) {
+		// `git clone --config=a.b=c`, also `--conf=`, is `-c a.b=c`.
+		const arg = word.replace(/^--c(?:o(?:n(?:f(?:ig?)?)?)?)?=/, "-c");
 		if (/^(?:-c|--config-env=)?alias\./i.test(arg)) return "a git alias";
 		if (/^--exec-path=|ext::/.test(arg)) return "git with a program of its own";
 		if (/^(?:-c)?include(?:if\..*)?\.path(?:=|$)/is.test(arg)) return "other settings for git";
 		const fromVariable = args[index - 1] === "--config-env" ? arg : /^--config-env=(.*)$/s.exec(arg)?.[1];
 		if (fromVariable !== undefined && !/^user\./i.test(fromVariable))
 			return "a git setting that is only known when it runs";
-		const setting = args[index - 1] === "-c" ? arg : /^-c./.test(arg) ? arg.slice(2) : "";
+		const isNext = /^(?:-[A-Za-z]*c|--c(?:o(?:n(?:f(?:ig?)?)?)?)?)$/.test(args[index - 1] ?? "");
+		const setting = isNext ? arg : /^-c./.test(arg) ? arg.slice(2) : "";
+		if ((index < start || args[start] === "clone") && /^[^=]*[$`]/.test(setting))
+			return "a git setting that is only known when it runs";
 		if (/=.*\$/s.test(setting) && !/^user\./i.test(setting)) return "a git setting that is only known when it runs";
 	}
 	return undefined;
@@ -344,7 +392,12 @@ function withoutMessages(args: readonly string[]): readonly string[] {
 function textsIn(arg: string): string[] {
 	if (!/\s|^-/.test(arg)) return [];
 	const [, flags = ""] = /^-([A-Za-z\d]{1,20})/.exec(arg) ?? [];
-	const texts = [arg, arg.replace(/^[^\s=]*=/, ""), ...[...flags].map((_, index) => arg.slice(index + 2))];
+	const texts = [
+		arg,
+		arg.replace(/^[^\s=]*=/, ""),
+		arg.replace(/^--[^\s=]*=[^\s=]*=/, ""),
+		...[...flags].map((_, index) => arg.slice(index + 2)),
+	];
 	return [...new Set(texts.map((text) => text.replace(/^!/, "")))];
 }
 
@@ -434,6 +487,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped
 				if (SETS_GIT.test(word)) unclear("other settings for git");
 				if (HOME_OF_GIT.test(word)) isElsewhere = true;
 				for (const text of textsIn(RUN_BY_GIT.exec(word)?.[1] ?? "")) run(text, true);
+				run(EXPANDED.exec(word)?.[1] ?? "", true, "body");
 			}
 		// `coproc a { b; }` runs b, and `coproc a '{' b` runs a: the words don't tell, so both are judged.
 		const named = as === undefined && bare !== undefined ? namedLikeSyntax(words, bare) : -1;
@@ -442,6 +496,15 @@ export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped
 		if (coproc >= 0 && isSyntax(words[coproc + 2])) judge({ words: words.slice(coproc + 2), input }, true);
 		const [name = "", ...args] = as === undefined ? plain(words) : words;
 		if (name === "") return;
+		if (!isGuess) {
+			// Zsh: `{ a } always { b }`, `if [[ a ]] b`, and `=a` for the program a.
+			const end = words.findIndex(
+				(word, at) => (word === "}" && bare?.[at] === Number.POSITIVE_INFINITY) || word === "]]",
+			);
+			if (end >= 0 && end + 1 < words.length)
+				judge({ words: words.slice(end + 1), ...(bare && { bare: bare.slice(end + 1) }), input }, true);
+			if (/^=./.test(name)) judge({ words: [name.slice(1), ...args], input }, true);
+		}
 		const program = name.slice(name.lastIndexOf("/") + 1).toLowerCase();
 		const texts = [...new Set([name, program])].map((first) => [first, ...args].join(" "));
 		const plainly = rules.filter(({ pattern }) => texts.some((text) => matches(pattern, text)));
@@ -474,6 +537,7 @@ export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped
 				for (const arg of args) for (const text of new Set([arg, ...textsIn(arg)])) run(text, true);
 			}
 		}
+		if (/^(?:xargs|parallel)$/.test(program) && runsInput(program, args)) unclear("a command that a pipe brings");
 		const hidden = program === "git" ? hiddenInGit(args) : undefined;
 		if (hidden !== undefined) unclear(hidden);
 		if (program === "git" && isElsewhere) unclear("other settings for git");
@@ -487,9 +551,16 @@ export function decideCommand({ rules, otherwise }: Rules, line: string, isTyped
 		}
 		if (!isGuess && words.some((word) => /(?:^|\/)(?:curl|wget)$/i.test(word))) fetched += ` ${words.join(" ")}`;
 	};
-	const run = (text: string, isPart: boolean) => {
+	const run = (text: string, isPart: boolean, as?: "body") => {
 		if (text !== line && !mayRead(text.length)) return;
-		const read = readShell(text);
+		let read: Read;
+		try {
+			read = readShell(text, as);
+		} catch (error) {
+			if (!(error instanceof RangeError)) throw error;
+			unclear("brackets too deep for the guards to follow");
+			return;
+		}
 		if (read.unclear) unclear("a command the guards can't read to its end");
 		for (const command of read.commands) judge(command, isPart);
 	};

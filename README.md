@@ -109,7 +109,8 @@ does and judges each command in it:
 
 - in a chain, a loop, a function, a subshell, `$(…)`, backticks, `<(…)`;
 - in quotes, with a path before it (`/bin/rm`), after `A=1`;
-- in the text given to a shell: `sh -c '…'`, `eval`, `sh <<E`;
+- in the text given to a shell: `sh -c '…'`, `eval`, `sh <<E`, also behind words of zsh and fish (`noglob`, `repeat 1`, `and`,
+  `begin`), and in `BASH_ENV`, `ENV`, `PS4` and `PROMPT_COMMAND`;
 - behind `sudo`, `env`, `xargs`, `find -exec`, `timeout`, `ssh`, `npx`, `npm exec`, `uv run`, `docker exec` and the like;
 - in what git runs: `git submodule foreach '…'`, `git bisect run …`, `git rebase -x '…'` and `--exec`, `git filter-branch`,
   `git difftool -x`, `git grep -O…`, settings given with `-c` or `git config` (`-c core.sshCommand='…'`), and variables
@@ -118,7 +119,9 @@ does and judges each command in it:
 A line it can't read to its end, or a command whose name is only known when it runs (`$TOOL -rf x`), is asked about.
 So is a git command that is only known when it runs (`git $OPTS push`), a git alias given with `-c` or `git config`,
 `--exec-path=…`, an `ext::` address, `GIT_CONFIG_…` variables, `--config-env=…`, `include.path`, and a line too long to
-follow, also one a rule would deny. So is a shell with options the guards don't know, or with one between `-c` and its
+follow, also one a rule would deny. So is a command that a pipe brings
+(`… | xargs bash -c`, `… | xargs env`), a git setting whose name is only known when it runs (`git -c "$X"`), and a shell
+with options the guards don't know, or with one between `-c` and its
 text (`bash -c +e '…'`, `fish --command '…'`), and a downloaded text behind an interpreter with a long option they don't know
 (`curl … | node --title a -`).
 In a terminal, so is a line that keys change: `BSpace`, `Tab`, `Up`, `C-a` or a control character beside text. `C-c` and `C-u`
@@ -135,10 +138,13 @@ If it can't read the rules, nothing runs.
   that line, not what follows from it. Writing `rm -rf` into a script and running the script passes.
 - **The same thing in other words.** `rm $FLAGS x` hides the flags, `env $TOOL` the program, `mv x /tmp` is no `rm`.
   A command's name behind an empty expansion, or put together in another rare way, can pass too. So do
-  `fd x --exec=rm -rf`, `source /dev/stdin <<< 'rm -rf x'`, `kubectl exec a -- rm -rf x` and `pnpm publish`.
-- **What the first rules don't name:** `git checkout a.ts` without `--` (it looks like a branch), `rm a b`, `chmod -R`,
+  `rm {-rf,x}`, `git push $F`, `zsh -c 'while true { rm -rf x }'`, `fd x --exec=rm -rf`, `source /dev/stdin <<< 'rm -rf x'`, `kubectl exec a -- rm -rf x` and `pnpm publish`.
+- **What the first rules don't name:** `git checkout a.ts` without `--` (it looks like a branch), `git checkout :/`, git settings
+  that force (`git -c clean.requireForce=false clean -d`, `git -c remote.origin.mirror=true push`), `git send-pack --force`, `rm a b`, `chmod -R`,
   `docker compose down -v`, `DROP TABLE`, `gh release delete`, reading `.env`, a downloaded script run by its own name or
-  saved with `>` (`curl … > a.sh; sh a.sh`, `./a.sh`), and other interpreters (`curl … | deno run -`). Add a line for what
+  saved with `>` (`curl … > a.sh; sh a.sh`, `./a.sh`), other interpreters (`curl … | deno run -`,
+  `awk -f -`, `osascript`, fish's `source`), and a download that reaches one another way (`X=$(curl …); python3 -c "$X"`,
+  `python3 <<E` with `$(curl …)` in it, a `-c` text that reads and runs its input). Add a line for what
   matters to you.
 - **Redirections.** `echo a > /etc/hosts` is `echo a` to a rule.
 - **Files changed without a command:** the `write` and `edit` tools, unless a rule names the whole tool.
@@ -165,7 +171,9 @@ It matches words and, if in doubt, asks. So with the first rules it also asks ab
   `git restore --staged a`, `git rm -r a`, `git $OPTS status`, `git config alias.co checkout`;
 - the name of a shell among the words of a program that runs others: `xargs grep bash`, `command -v bash`,
   `find . -name sh`, `fd -e sh`, `docker exec -it web bash`;
-- what it can't read: `eval "$(ssh-agent -s)"`, `$EDITOR a`, `IFS=$'\n' read a`, `x=$((1 << 3))`, `files=(*.ts)`, some `case` and
+- a `$`, `*` or `{` in an option of a program that runs others: `git log --author=$USER`, `xargs -I{} echo {}`; and a program
+  named with a variable: `$HOME/bin/a b`;
+- what it can't read: `printf $'a\tb\n'`, `echo "${a:-it's}"`, `eval "$(ssh-agent -s)"`, `$EDITOR a`, `IFS=$'\n' read a`, `x=$((1 << 3))`, `files=(*.ts)`, some `case` and
   `[[ $x =~ ^(a|b)$ ]]` lines, a quote that isn't closed, `bash <<E` with any text, `bash -c -- ls`,
   `git --config-env=http.extraHeader=A fetch`, and `cd sr`, `Tab`, `Enter` typed into a terminal.
 
