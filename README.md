@@ -23,12 +23,12 @@ It covers bash as the agent calls it, in code mode scripts and from subagents, H
 
 `git checkout [COMMIT] -- PATH…` and `git restore [-s COMMIT] PATH…` run without a question when Guards is certain that no uncommitted content goes. All of this must hold for every file the command names:
 
-- the index has it as `HEAD` does, and the file on the disk has the same bytes and may be run or not as there. Files that git was told to take for unchanged, and files that a filter changes, are compared too
+- the index has it as `HEAD` does, git can still give it back, and the file on the disk has the same bytes and may be run or not as there. Files that git was told to take for unchanged, and files that a filter changes, are compared too
 - where the commit would add a file, nothing stands there, also nothing untracked or ignored
-- no link, submodule or conflict is among them, and no file that steers git, an agent or the system would change
-- it is called with bash, and stands first in the command, in plain words: only `cd FOLDER` may stand before it. The `--` of `checkout` is needed. Quotes, patterns, variables, loops, pipes, `..` in a folder, and anything put in the background make it ask
+- no link, submodule or conflict is among them, and nothing that Guards asks about by itself, such as `.pi` or `.claude`. Other files that steer tools, such as `.gitattributes`, `AGENTS.md` or `.husky`, change like any file of the commit
+- it is called with bash, and stands first in the command, in plain words: only `cd FOLDER` may stand before it. The `--` of `checkout` is needed. Quotes, patterns, variables, loops, pipes, `..` in a folder, anything put in the background and another `git` behind it make it ask
 
-Guards reads the repository for this and nothing else: it starts no filter, hook, fsmonitor or fetch of the repository, and writes nothing there. It asks where that fails or takes longer than 5 seconds, and with more than 2,000 files, a split index, or a variable such as `GIT_DIR`.
+Guards reads the repository for this and nothing else: it starts no filter, hook, fsmonitor or fetch of the repository, and writes nothing there. It asks where that fails or takes longer than 5 seconds, and with more than 2,000 files, a split index, a sparse checkout, or a variable such as `GIT_DIR`.
 
 What that means in practice:
 

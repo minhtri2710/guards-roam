@@ -52,13 +52,11 @@ function repo() {
 	write(".gitignore", "*.log\n");
 	write("src/a.ts", "one\n");
 	write("src/deep/c.ts", "c\n");
-	write(".pi/settings.json", "1\n");
 	commit();
 	write("src/a.ts", "two\n");
 	write("src/new.ts", "new\n");
 	write("src/kept.log", "log\n");
 	git("add", "-f", "src/kept.log");
-	write(".pi/settings.json", "2\n");
 	commit();
 	write("src/a.ts", "three\n");
 	unlinkSync(join(dir, "src/new.ts"));
@@ -194,8 +192,10 @@ it("asks about links, submodules, and files that steer an agent", async () => {
 	assert.equal(await passes("git -C src/sub checkout HEAD~1 -- src", outer), false);
 
 	const settings = repo();
-	assert.equal(await passes("git checkout HEAD~2 -- .", settings), false);
-	assert.ok(await passes("git checkout HEAD -- .", settings));
+	settings.write(".pi/settings.json", "1\n");
+	settings.commit();
+	for (const command of ["git checkout HEAD -- .", "git checkout HEAD~1 -- ."])
+		assert.equal(await passes(command, settings), false, command);
 });
 
 it("asks where a branch and a tag have one name, or the commit can't be told", async () => {
@@ -205,6 +205,9 @@ it("asks where a branch and a tag have one name, or the commit can't be told", a
 	one.git("tag", "v1", "HEAD");
 	assert.equal(await passes("git checkout v1 -- src", one), false);
 	assert.equal(await passes("git checkout gone -- src", one), false);
+	one.git("tag", "v2", "HEAD");
+	writeFileSync(join(one.dir, ".git/refs/heads/v2"), one.git("rev-parse", "HEAD~1^{tree}"));
+	assert.equal(await passes("git checkout v2 -- src", one), false);
 });
 
 /** The command of the day this was made for: nobody can say what the tests between two checkouts write. */
@@ -224,6 +227,10 @@ it("asks where something in the text may write before the checkout, or beside it
 		"git checkout HEAD~1 -- src; echo mine > src/a.ts; bash -c 'git checkout HEAD -- src'",
 		"git checkout HEAD~1 -- src & echo mine > src/a.ts",
 		"git checkout HEAD~1 -- src && true & echo mine > src/a.ts",
+		"git checkout HEAD~1 -- src &>/dev/null; echo mine > src/a.ts",
+		"git checkout HEAD~1 -- src && true &>/dev/null; echo mine > src/a.ts",
+		"git checkout HEAD~1 -- src; echo mine > src/a.ts; git co HEAD -- src",
+		"git checkout HEAD~1 -- src; echo mine > src/a.ts; git checkout-index -fa",
 		"git checkout HEAD~1 -- src | tee src/a.ts",
 		"(sleep 1; echo mine > src/a.ts) & git checkout HEAD~1 -- src",
 		"git checkout HEAD~1 -- $(echo mine > src/a.ts; echo src)",
@@ -244,6 +251,18 @@ it("asks where something in the text may write before the checkout, or beside it
 		"git checkout -- src; git push --force",
 	])
 		assert.equal(await passes(command, one), false, command);
+});
+
+it("asks where git can't give back what the disk has", async () => {
+	for (const length of [undefined, 0, 12]) {
+		const one = repo();
+		const id = one.git("rev-parse", "HEAD:src/a.ts").trim();
+		const object = join(one.dir, ".git/objects", id.slice(0, 2), id.slice(2));
+		const bytes = readFileSync(object);
+		rmSync(object);
+		if (length !== undefined) writeFileSync(object, bytes.subarray(0, length));
+		assert.equal(await passes(FROM_OLD, one), false, String(length));
+	}
 });
 
 it("asks where a variable steers git or cd, and where the machine doesn't answer", async () => {
@@ -340,6 +359,14 @@ cat
 	const names = readFileSync(ran, "utf8");
 	assert.match(names, /\/trap /);
 	assert.match(names, /hooks\/post-index-change/);
+});
+
+it("reads no sparse index, for which git would write trees", async () => {
+	const one = repo();
+	one.git("sparse-checkout", "set", "--sparse-index", "src");
+	const before = stateOf(one.dir);
+	assert.equal(await passes(FROM_OLD, one), false);
+	assert.deepEqual(stateOf(one.dir), before);
 });
 
 it("reads no split index, whose shared file git would touch", async () => {

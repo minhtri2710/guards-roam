@@ -18,7 +18,7 @@ export type Checkout = {
 const WORD = String.raw`[\w./@+,][\w./@+,~^-]*`;
 const GAP = String.raw`[ \t]+`;
 const NEXT = String.raw`[ \t]*(?:&&|;|\n)[ \t\n]*`;
-const SILENT = String.raw`(?:${GAP}(?:2>&1|[12&]?>[ \t]?/dev/null))*`;
+const SILENT = String.raw`(?:${GAP}(?:2>&1|[12]?>[ \t]?/dev/null))*`;
 const PLAIN = new RegExp(
 	String.raw`^[ \t\n]*((?:cd${GAP}${WORD}${NEXT})*)git(?:${GAP}-C${GAP}(${WORD}))?${GAP}` +
 		`(?:checkout((?:${GAP}(?:-q|--quiet))*)(?:${GAP}(${WORD}))?${GAP}--|` +
@@ -32,8 +32,9 @@ const LEADS_UP = /(?:^|\/)\.\.(?:\/|$)/;
 export function checkoutIn(command: string): Checkout | undefined {
 	const [found, before = "", at, , commit, options = "", paths = "", rest = ""] = PLAIN.exec(command) ?? [];
 	if (found === undefined) return undefined;
-	// Put in the background, what follows may write while git does.
-	if (rest.replace(/&&|[<>]&|&>/g, "").includes("&")) return undefined;
+	// Put in the background, what follows may write while git does; to some shells "&>" does that too. And another git
+	// behind it may take away what was written since, in ways that only this checkout had a person asked about.
+	if (/\bgit\b/i.test(rest) || rest.replace(/&&|[<>]&/g, "").includes("&")) return undefined;
 	const folders = [...before.matchAll(new RegExp(`cd${GAP}(${WORD})`, "g"))].map(([, folder]) => folder!);
 	if (at !== undefined) folders.push(at);
 	if (folders.some((folder) => LEADS_UP.test(folder))) return undefined;
@@ -64,7 +65,7 @@ export async function losesNothing(command: string, danger: Danger & Placed, mac
 	if (!changed.every(({ modes }) => modes.every((mode) => FILE.test(mode) || GONE.test(mode)))) return false;
 
 	const full = (path: string) => (top === "/" ? `/${path}` : `${top}/${path}`);
-	if (changed.some(({ path }) => PROTECTED[danger.place(full(path))] !== undefined)) return false;
+	if ([...tracked, ...changed].some(({ path }) => PROTECTED[danger.place(full(path))] !== undefined)) return false;
 
 	// What git would make new may stand there untracked or ignored, under a name that differs by case alone, too.
 	const made = changed.filter(({ modes }) => GONE.test(modes[1])).map(({ path }) => path);
