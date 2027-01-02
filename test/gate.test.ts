@@ -1,6 +1,7 @@
 // What reaches the bash: from the agent itself, its scripts, its subagents and its terminals, before and after a person's
 // answer and a restart. The bash here runs nothing.
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, it } from "node:test";
 import * as R from "../src/reasons.ts";
@@ -118,6 +119,30 @@ it("refuses a command too long to show whole, and writes out what would hide a p
 	await w.no(request);
 	await running;
 	assert.deepEqual(w.ran(), []);
+});
+
+it("asks about a checkout only where it may lose something, or a person wants to be asked", async () => {
+	w.commit("a.ts", "one\n");
+	const command = "git checkout HEAD -- a.ts";
+	assert.match(await w.run(script(command)), /ran/);
+	assert.deepEqual(w.reviews, []);
+
+	await w.set({ ask: ["git checkout"] });
+	const listed = w.run(script(command));
+	await w.no(await w.asked());
+	assert.match(await listed, /A person refused/);
+	await w.set({ ask: [] });
+
+	writeFileSync(join(w.project, "a.ts"), "mine\n");
+	const running = w.run(script(command));
+	const request = await w.asked();
+	assert.deepEqual((await w.inputOf<{ reasons: string[] }>(request)).reasons, [R.GIT_LOSS]);
+	// Nor does it run once it would lose nothing any more: a person was asked.
+	w.commit("a.ts", "mine\n");
+	await pause(500);
+	assert.deepEqual(w.ran(), [command]);
+	await w.no(request);
+	assert.match(await running, /A person refused/);
 });
 
 it("never runs what is on the deny list, and asks about what is on the ask list", async () => {

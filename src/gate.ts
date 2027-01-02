@@ -26,9 +26,10 @@ import type { TypedModelAccess } from "@earendil-works/pi-roam/v1/worker/provide
 import { COMMAND_MAX, CommandRequest, GuardsHere, ReviewedEntry } from "../contract.ts";
 import { guardsPlugin } from "../plugin.ts";
 import { commandOf, folderOf, isAgainstGuards, isLane, thingOf } from "./calls.ts";
+import { losesNothing } from "./checkout.ts";
 import { dangerOn, type Machine, machineOf } from "./machine.ts";
-import { GRANTS, LISTED, reasonText, UNREAD } from "./reasons.ts";
-import { type Review, review } from "./review.ts";
+import { GIT_LOSS, GRANTS, LISTED, reasonText, UNREAD } from "./reasons.ts";
+import { type Review, review, within } from "./review.ts";
 import { lineOf } from "./rules.ts";
 import { reachesPi, written } from "./words.ts";
 
@@ -51,6 +52,8 @@ const NO_MACHINE: Machine = {
 	folders: () => Promise.reject(new Error("guards: no machine")),
 	look: () => Promise.reject(new Error("guards: no machine")),
 };
+/** What is found out about a checkout goes stale while it is looked up. */
+const CHECKOUT_MS = 5_000;
 const PEOPLE_ONLY = "Only a person changes or turns off Guards, in Pi's Settings. Don't try another way.";
 const CHANGED = "This command changed after a person was asked about it, so it didn't run.";
 const TYPED =
@@ -80,7 +83,8 @@ export const gate = ({ session, harness, typed }: Sources) =>
 			const open = harness();
 			const location = await open?.location(conversationKey(api.conversationId), context);
 			const env = location && (await open?.env(location, context));
-			const machine = env === undefined ? NO_MACHINE : machineOf(env, context);
+			const reached = env && machineOf(env, context);
+			const machine: Machine = reached ?? NO_MACHINE;
 			const folder = folderOf(machine.cwd, found);
 			const what = JSON.stringify([call.name, command, location?.machine ?? null, folder]);
 			if (asked !== undefined && asked.what !== what) return { block: CHANGED };
@@ -97,6 +101,13 @@ export const gate = ({ session, harness, typed }: Sources) =>
 			const toPi = reachesPi(command) ? [GRANTS] : [];
 			const reasons = [...new Set([...read, ...toPi, ...(rule === undefined ? [] : [LISTED])])];
 			if (reasons.length === 0 && asked === undefined) return undefined;
+			// Only bash runs at once: the lane waits for its turn, and a terminal starts the person's own shell first.
+			// Another plugin that makes the call wait has all of this asked anew.
+			if (asked === undefined && call.name === "bash" && reached && reasons.every((reason) => reason === GIT_LOSS)) {
+				const isKept = within(CHECKOUT_MS, context, () => losesNothing(command, danger, reached));
+				if (await isKept.catch(() => false)) return undefined;
+				context.abortSignal?.throwIfAborted();
+			}
 			if (isTyped) return { block: `This ${whyOf(reasons)}. ${TYPED}` };
 
 			const shown = written(command);

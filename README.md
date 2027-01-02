@@ -7,7 +7,7 @@ A [Pi Roam](https://pi.dev) plugin that stops an agent's dangerous commands unti
 ## What it holds
 
 - deleting outside the project, or the whole project, home or the disk; overwriting files outside the project by `>`, `mv`, `rsync` and the like
-- discarding git work: `reset --hard`, `clean -f`, `checkout .`, `stash drop`
+- discarding git work: `reset --hard`, `clean -f`, `stash drop`, and `checkout .` unless [nothing can be lost](#a-checkout-that-loses-nothing)
 - force-pushes, and deleting branches or tags on a remote
 - publishing, deploying, and deleting remote things: `npm publish`, `docker push`, `gh release delete`, `terraform destroy`
 - `sudo`, disk and system commands, system and startup files, config files in home
@@ -18,6 +18,23 @@ A [Pi Roam](https://pi.dev) plugin that stops an agent's dangerous commands unti
 - a command that can't be read to its end, or whose paths the machine can't look up
 
 It covers bash as the agent calls it, in code mode scripts and from subagents, Heavy lane's `run`, and the command a new terminal is opened with. A dangerous command typed into a running terminal is refused, and the agent is told to use bash. Paths are looked up on the machine the session works on, which need not be the one Pi runs on.
+
+## A checkout that loses nothing
+
+`git checkout [COMMIT] -- PATH…` and `git restore [-s COMMIT] PATH…` run without a question when Guards is certain that no uncommitted content goes. All of this must hold for every file the command names:
+
+- the index has it as `HEAD` does, git can still give it back, and the file on the disk has the same bytes and may be run or not as there. Files that git was told to take for unchanged, and files that a filter changes, are compared too
+- where the commit would add a file, nothing stands there, also nothing untracked or ignored
+- no link, submodule or conflict is among them, and nothing that Guards asks about by itself, such as `.pi` or `.claude`. Other files that steer tools, such as `.gitattributes`, `AGENTS.md` or `.husky`, change like any file of the commit
+- it is called with bash, and stands first in the command, in plain words: only `cd FOLDER` may stand before it. The `--` of `checkout` is needed. Quotes, patterns, variables, loops, pipes, `..` in a folder, anything put in the background and another `git` behind it make it ask
+
+Guards reads the repository for this and nothing else: it starts no filter, hook, fsmonitor or fetch of the repository, and writes nothing there. It asks where that fails or takes longer than 5 seconds, and with more than 2,000 files, a split index, a sparse checkout, or a variable such as `GIT_DIR`.
+
+What that means in practice:
+
+- **A loop that checks out old code, runs tests and goes back asks.** Nobody can tell from the command what the tests write into those files before the next checkout.
+- **Going back asks too**, as a call of its own: after `git checkout HEAD~1 -- src` the index differs from `HEAD`, which looks the same as a change that someone staged. To try old code without a question, use a folder of its own: `git worktree add --detach ../old HEAD~1`, or `git archive HEAD~1 src | tar -x -C "$(mktemp -d)"`.
+- **A moment is left** between the look and the checkout. What another program writes into those very files in it is lost, unseen. When another plugin makes the command wait, Guards looks again afterwards.
 
 ## What a person sees
 
