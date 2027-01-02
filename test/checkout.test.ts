@@ -262,7 +262,15 @@ it("asks where git can't give back what the disk has", async () => {
 		rmSync(object);
 		if (length !== undefined) writeFileSync(object, bytes.subarray(0, length));
 		assert.equal(await passes(FROM_OLD, one), false, String(length));
+		if (length !== undefined) continue;
+		const other = one.git("rev-parse", "HEAD:src/deep/c.ts").trim();
+		one.git("replace", "-f", id, other);
+		assert.equal(await passes(FROM_OLD, one), false, "replaced");
 	}
+	const one = repo();
+	const tree = one.git("rev-parse", "HEAD:src/deep").trim();
+	rmSync(join(one.dir, ".git/objects", tree.slice(0, 2), tree.slice(2)));
+	assert.equal(await passes("git restore -s HEAD -SW src", one), false);
 });
 
 it("asks where a variable steers git or cd, and where the machine doesn't answer", async () => {

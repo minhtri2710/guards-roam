@@ -95,7 +95,7 @@ const FOLDERS = `printf '%s\\0%s\\0' "$HOME" "\${TMPDIR:-/tmp}"`;
  * what is missing), takes no lock and writes no index. A variable that steers git, or what "cd" means, would make it look
  * elsewhere than the command does, or the other way round.
  */
-const GIT = `vars="$(env)" || exit 1
+const GIT = `vars="$(command env)" || exit 1
 printf '%s\\n' "$vars" | while IFS= read -r v; do case "$v" in
 GIT_CONFIG_GLOBAL=*|GIT_CONFIG_NOSYSTEM=*|GIT_EDITOR=*|GIT_SEQUENCE_EDITOR=*|GIT_PAGER=*|GIT_ASKPASS=*|GIT_TERMINAL_PROMPT=*|GIT_SSH=*|GIT_SSH_COMMAND=*|GIT_MERGE_AUTOEDIT=*|GIT_OPTIONAL_LOCKS=*|GIT_AUTHOR_*|GIT_COMMITTER_*) ;;
 CDPATH=*|BASH_ENV=*|BASH_FUNC_*|GIT_*) exit 1;;
@@ -104,7 +104,9 @@ export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TERM
 g() { git --no-pager --literal-pathspecs -c core.fsmonitor= -c core.hooksPath=/dev/null "$@"; }`;
 /**
  * Takes the folder, the commit or "", how many folders to go through, these, and the paths. Reading a split index would
- * touch its shared file, and a sparse one the trees it stands for. Of a branch and a tag of one name checkout takes the branch, rev-parse the tag.
+ * touch its shared file, and a sparse one the trees it stands for. Of a branch
+ * and a tag of one name checkout takes the branch, rev-parse the tag. Git takes a folder that it can't read for an
+ * empty one, and "restore" then deletes its files.
  */
 const TRACKED = `${GIT}
 cd "$1" || exit 1
@@ -117,6 +119,7 @@ for f in "$d"/sharedindex.*; do [ -e "$f" ] && exit 1; done
 if [ -n "$from" ]; then
 id="$(g rev-parse --verify --quiet "$from^{commit}")" || exit 1
 b="$(g rev-parse --verify --quiet "refs/heads/$from")" && [ "$b" != "$id" ] && exit 1
+g ls-tree -r --full-tree "$id" >/dev/null || exit 1
 fi
 d() { g diff-index --cached --no-renames --no-relative --ignore-submodules=none "$@"; }
 d --quiet HEAD -- "$@" || exit 1
@@ -137,8 +140,8 @@ done
 echo
 ids="$(g hash-object --no-filters -- "$@")" || exit 1
 printf '%s\\n' "$ids"
-printf '%s\\n' "$ids" | g cat-file --batch >/dev/null || exit 1
-case "$(printf '%s\\n' "$ids" | g cat-file --batch-check)" in *missing*) exit 1;; esac`;
+printf '%s\\n' "$ids" | g --no-replace-objects cat-file --batch >/dev/null || exit 1
+case "$(printf '%s\\n' "$ids" | g --no-replace-objects cat-file --batch-check)" in *missing*) exit 1;; esac`;
 /** More than this of git's words are not read. */
 const MAX_SAID = 1_000_000;
 const KINDS: Readonly<Record<string, Found>> = { d: "folder", f: "file", n: "nothing", c: "closed" };
