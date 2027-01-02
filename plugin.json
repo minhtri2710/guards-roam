@@ -3,7 +3,7 @@
 	"name": "beowulf.guards",
 	"version": "0.1.0",
 	"title": "Guards",
-	"description": "Asks a person before an agent runs a dangerous command, or refuses it, by rules only people can change.",
-	"icon": "lock",
-	"requires": ["pi.harness", "pi.sessions", "pi.tools"]
+	"description": "Holds dangerous shell commands of agents until a person allows them, each once. A model may judge some of them first, if a person turns that on.",
+	"icon": "build",
+	"requires": ["pi.harness", "pi.sessions", "pi.environments", "pi.providers"]
 }

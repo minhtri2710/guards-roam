@@ -1,53 +1,119 @@
-// The guards: one text of rules for the whole Pi, and the question a person answers before a command they name runs.
-import { admin, bool, method, obj, opt, participant, Server, str, viewer } from "@earendil-works/pi-roam/v1";
+// The settings of a place, the request a person answers, and the line a model's decision leaves in the chat.
+import {
+	admin,
+	arr,
+	bool,
+	method,
+	nul,
+	obj,
+	oneOf,
+	opt,
+	participant,
+	Server,
+	SessionId,
+	type Static,
+	str,
+	union,
+	viewer,
+	WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { ModelId, ProviderId, TypedProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { messages } from "./messages.ts";
 import { guardsPlugin } from "./plugin.ts";
+import { titled } from "./src/words.ts";
 
 export { messages } from "./messages.ts";
 
-export const RulesText = str({ max: 20_000 });
+/** Commands, one a line: each by the words it starts with, where "*" stands for any text. */
+export const Lines = arr(str({ min: 1, max: 200 }), { max: 100 });
+const ClassifierChoice = obj({ provider: ProviderId, model: ModelId });
+export type ClassifierChoice = Static<typeof ClassifierChoice>;
 
-/**
- * Seeded in Pi, so nobody removes or moves it. `edit` is for people: no role gives it to an agent. With `was`, the text a
- * change started from, `setRules` refuses when somebody changed the rules since.
- */
-export const RulesKind = guardsPlugin.thing("rules", {
+/** `classifier` and `chat`: the models that may look at a held command before a person is asked. */
+export const Settings = obj({
+	on: bool(),
+	deny: Lines,
+	ask: Lines,
+	classifier: union([ClassifierChoice, nul()]),
+	chat: bool(),
+});
+export type Settings = Static<typeof Settings>;
+export const FIRST_SETTINGS: Settings = { on: true, deny: [], ask: [], classifier: null, chat: false };
+
+export const GuardsKind = guardsPlugin.thing("guards", {
 	version: 1,
-	state: { rules: str() },
-	methods: { setRules: method(obj({ rules: RulesText, was: opt(str()) })) },
-	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["rules"], atLeast: viewer },
-		edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "setRules"], atLeast: admin },
-	},
+	override: true,
+	make: { atLeast: admin, for: "people" },
+	// Hiding or removing one gives the place other settings, so that takes as much as an edit.
+	placeAtLeast: admin,
 	seed: { name: "Guards", input: {} },
+	state: { settings: Settings },
+	methods: {
+		set: method(
+			obj({
+				on: opt(bool()),
+				deny: opt(Lines),
+				ask: opt(Lines),
+				classifier: opt(union([ClassifierChoice, nul()])),
+				chat: opt(bool()),
+			}),
+		),
+		/** The classifier models that sessions made at `workspace` may use, where the caller sees this thing. */
+		classifiers: method(obj({}), arr(TypedProviderRows)),
+	},
+	ticks: {
+		read: { label: messages.message("tickRead"), gives: ["settings"], atLeast: viewer },
+		edit: {
+			label: messages.message("tickEdit"),
+			for: "people",
+			gives: ["read", "set", "classifiers"],
+			atLeast: admin,
+		},
+	},
+	input: obj({}),
 });
 
-/** The rules for a session's worker, whatever its agents hold, hide or may read. */
-export const Gate = guardsPlugin.remote("gate", {
+/** For a session's own worker: the settings that hold for the session. */
+export const GuardsHere = guardsPlugin.remote("here", {
 	version: 1,
-	params: {},
+	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	methods: { rules: method(obj({}), str()) },
+	state: {},
+	methods: {
+		now: method(obj({}), Settings),
+		/** Whether `thing` at a place, the session's own when left out, is one of Guards' settings. */
+		isOurs: method(obj({ workspace: opt(WorkspaceId), thing: str({ max: 200 }) }), bool()),
+	},
 });
 
-/** The longest command a person is asked about: a longer one can't be shown whole, so it is refused. */
+/** The longest command a person is asked about: a longer one can't be read whole. */
 export const COMMAND_MAX = 20_000;
-export const BECAUSE_MAX = 600;
 
-/** May this one call run? Only a signed-in person can answer a request. */
+/** May this command run, this one time? Raised by the gate from the call it parks. */
 export const CommandRequest = guardsPlugin.request("command", {
 	version: 1,
-	input: obj({ command: str({ max: COMMAND_MAX }), because: str({ max: BECAUSE_MAX }) }),
-	answer: obj({ allow: bool() }),
+	input: obj({
+		command: str({ max: COMMAND_MAX }),
+		folder: opt(str({ max: 4_096 })),
+		reasons: arr(str({ max: 40 }), { max: 40 }),
+		/** The line of the ask list that it matches. */
+		rule: opt(str({ max: 200 })),
+		/** What a model that looked at it said, or that it didn't answer (`why` empty). */
+		said: opt(obj({ model: str({ max: 200 }), why: str({ max: 300 }) })),
+	}),
+	answer: obj({}),
 	answeredBy: { atLeast: participant },
 	raisedBy: "agents",
 	workerRaise: true,
-	// The held call learns the answer itself.
+	// The parked call learns the answer itself.
 	notice: false,
 	title: messages.message("requestTitle"),
-	// Without the gate nothing holds the call: Pi Roam asks only the gates still installed.
-	describe: ({ command, because }) =>
-		`${command}\n\nRule: ${because}\n\nAnswer before you switch Guards off or remove it, or the command runs.`,
-	waiting: "Waiting for a person to allow a command",
+	describe: ({ command }) => `Run: ${titled(command)}`,
+	waiting: "Waiting for a person to allow the command",
 });
+
+/** Stored in conversations, which are never migrated: only optional fields may join. */
+export const Reviewed = obj({ verdict: oneOf("allow", "block"), model: str(), why: str() });
+export type Reviewed = Static<typeof Reviewed>;
+export const ReviewedEntry = guardsPlugin.entry<Reviewed>("reviewed");

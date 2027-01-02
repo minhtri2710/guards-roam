@@ -1,0 +1,49 @@
+.request {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+}
+
+/* While it is read again it keeps its room and takes no press. */
+.request[data-refreshing] {
+	visibility: hidden;
+}
+
+.request p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.command {
+	max-block-size: 50vh;
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	overflow: auto;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	font-family: var(--semantic-typography-font-family-mono, ui-monospace, monospace);
+	font-size: 0.8125rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.request .quiet,
+.note {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.note {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.ends {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}

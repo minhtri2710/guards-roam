@@ -1,1 +1,14 @@
-{ "root": true, "extends": ["@earendil-works/pi-roam/biome.plugin.json"] }
+{
+	"root": true,
+	"extends": ["@earendil-works/pi-roam/biome.plugin.json"],
+	"overrides": [
+		{
+			"includes": ["src/shell.ts", "src/program.ts", "src/danger.ts"],
+			"linter": { "rules": { "suspicious": { "noControlCharactersInRegex": "off" } } }
+		},
+		{
+			"includes": ["test/commands.ts"],
+			"linter": { "rules": { "suspicious": { "noTemplateCurlyInString": "off" } } }
+		}
+	]
+}
