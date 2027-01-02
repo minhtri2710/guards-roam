@@ -2,7 +2,7 @@
 // BOTS_ROAM and LANE_ROAM name their checkouts where they don't stand beside this one.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
@@ -70,6 +70,12 @@ for (const [order, name] of [
 			assert.equal(w.ran().length, 1);
 			assert.match(w.ran()[0]!, /git push --force/);
 			assert.deepEqual(await w.requests(), []);
+
+			// Its turn may come hours later: that the files are all committed now says nothing of then.
+			w.commit("a.ts", "one\n");
+			const checkout = w.run(lane("git checkout HEAD -- a.ts"));
+			await w.no(await w.asked());
+			assert.match(await checkout, /A person refused/);
 		});
 
 		it("lets another gate refuse what a model let pass", { skip }, async () => {
@@ -122,8 +128,20 @@ for (const [order, name] of [
 			assert.match(await passed, /declined this call/);
 			assert.deepEqual(w.ran(), []);
 
-			// One that both hold: how many cards a person gets, and when. Neither yes stands for the other.
+			// A checkout that would have lost nothing when it was called, and would now that Bots lets it go on.
 			await w.set({ chat: false });
+			w.commit("a.ts", "two\n");
+			const checkout = w.run(script("git checkout HEAD -- a.ts"));
+			const third = await w.asked(CALL);
+			await pause(500);
+			assert.equal((await w.requests()).length, 1);
+			writeFileSync(join(w.project, "a.ts"), "mine\n");
+			await w.yes(third);
+			await w.no(await w.asked());
+			assert.match(await checkout, /A person refused/);
+			assert.deepEqual(w.ran(), []);
+
+			// One that both hold: how many cards a person gets, and when. Neither yes stands for the other.
 			const both = w.run(script("git push --force"));
 			const seen: string[] = [];
 			for (let card = 0; card < 2; card++) {

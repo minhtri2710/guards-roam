@@ -1,6 +1,7 @@
 // A whole Pi of its own with Guards: real session workers, a model that the test answers for, and a bash that only writes
 // down what it is given.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
 	cpSync,
 	existsSync,
@@ -260,6 +261,15 @@ export class World {
 	async ranAll(count: number): Promise<string[]> {
 		for (let at = 0; at < 200 && this.ran().length < count; at++) await pause(50);
 		return this.ran();
+	}
+
+	/** Commits a file of the project with this text. */
+	commit(name: string, text: string): void {
+		const git = (...args: string[]) => execFileSync("git", args, { cwd: this.project, stdio: "pipe" });
+		git("init", "-q");
+		writeFileSync(join(this.project, name), text);
+		git("add", name);
+		git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "x");
 	}
 
 	/** Has the agent do one thing, and what it is told of it. A person says `said` first. */

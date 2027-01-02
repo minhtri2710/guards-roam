@@ -116,7 +116,7 @@ export function verdictOf(text: string): Pick<Review, "verdict" | "why"> | undef
 }
 
 /** `ask` within `ms`: a provider may not heed its signal. */
-async function within<T>(
+export async function within<T>(
 	ms: number,
 	context: Context,
 	ask: (signal: AbortSignal) => Promise<T>,
